@@ -228,11 +228,11 @@ func poetryAllows(constraint string) (span.Span, bool) {
 				// Poetry pads the shorter version with zeros.
 				v = span.Padded(v)
 			}
-			narrowed, ok := s.Narrow(comparison(op), v)
-			if !ok {
-				return span.Span{}, false
-			}
-			s = narrowed
+			// Every operator poetrySplit leaves here is one Narrow reads once
+			// comparison has turned == into =, and the version it is given
+			// has already been found to be numbers, so there is no way for it
+			// to refuse.
+			s, _ = s.Narrow(comparison(op), v)
 		}
 	}
 	if !s.Closed() {
