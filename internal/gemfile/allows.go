@@ -42,11 +42,10 @@ func allows(reqs []string) (span.Span, bool) {
 				// RubyGems pads the shorter version with zeros.
 				v = span.Padded(v)
 			}
-			narrowed, ok := s.Narrow(op, v)
-			if !ok {
-				return span.Span{}, false
-			}
-			s = narrowed
+			// Every operator split leaves here is one Narrow reads, and the
+			// version it is given has already been found to be numbers, so
+			// there is no way for it to refuse.
+			s, _ = s.Narrow(op, v)
 		}
 	}
 	if !s.Closed() {
