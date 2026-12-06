@@ -85,19 +85,26 @@ func allows(specifier string) (span.Span, bool) {
 			s = s.AtLeast(line).Under(ceiling)
 			continue
 		}
+		// Everything below is arithmetic on a version, so a specifier that
+		// is not one — a pre-release, a local version — is given up on here
+		// rather than in each branch. An exclusion is checked too, though
+		// it is not used: a clause that names no version is not a specifier
+		// to read the rest of.
+		if !span.Numeric(v) {
+			return span.Span{}, false
+		}
 		if op == "!=" {
 			// Excluding one version leaves the rest of its line, and a
 			// cycle is a line of versions, so the cycles the range reaches
 			// are the same with it or without it.
 			continue
 		}
-		// Everything below is arithmetic on a version, so a specifier that
-		// is not one — a pre-release, a local version — is given up on here
-		// rather than in each branch.
-		if !span.Numeric(v) {
-			return span.Span{}, false
-		}
 		if op == "~=" {
+			// PEP 440 gives a compatible release at least two segments:
+			// ~=4 would hold nothing in front of the one it frees.
+			if !strings.Contains(v, ".") {
+				return span.Span{}, false
+			}
 			// A compatible release holds everything but the last segment
 			// given: ~=4.2.0 is every 4.2.x and ~=4.2 every 4.x.
 			ceiling, _ := span.AfterLine(v)

@@ -121,7 +121,7 @@ func (s Span) Precedes(v string) bool {
 // bound that admits its own version into one that does not, which is what
 // an exact requirement and a `<=` both need.
 func Next(v string) (string, bool) {
-	parts, ok := numbers(v)
+	parts, ok := Numbers(v)
 	if !ok {
 		return "", false
 	}
@@ -134,7 +134,7 @@ func Next(v string) (string, bool) {
 // A version of one segment has nothing in front to hold, so `~> 6` stops at
 // 7.
 func AfterLine(v string) (string, bool) {
-	parts, ok := numbers(v)
+	parts, ok := Numbers(v)
 	if !ok {
 		return "", false
 	}
@@ -150,7 +150,7 @@ func AfterLine(v string) (string, bool) {
 // and stops at 1.3, and the same three characters mean different things in
 // the two files.
 func AfterMinor(v string) (string, bool) {
-	parts, ok := numbers(v)
+	parts, ok := Numbers(v)
 	if !ok {
 		return "", false
 	}
@@ -163,7 +163,7 @@ func AfterMinor(v string) (string, bool) {
 // compatibility, so the first segment that is not zero is the one held, and
 // `^0.3.0` stops at 0.4 rather than at 1.
 func AfterCompatible(v string) (string, bool) {
-	parts, ok := numbers(v)
+	parts, ok := Numbers(v)
 	if !ok {
 		return "", false
 	}
@@ -196,7 +196,7 @@ func Padded(v string) string {
 // not, because where it falls against a release is the package manager's
 // rule rather than a number's.
 func Numeric(v string) bool {
-	_, ok := numbers(v)
+	_, ok := Numbers(v)
 	return ok
 }
 
@@ -205,8 +205,8 @@ func Numeric(v string) bool {
 // is what a bound means, and it is not how two versions are ordered when one
 // merely runs out where the other carries on.
 func Lower(a, b string) bool {
-	x, okA := numbers(a)
-	y, okB := numbers(b)
+	x, okA := Numbers(a)
+	y, okB := Numbers(b)
 	if !okA || !okB {
 		return false
 	}
@@ -230,20 +230,24 @@ func bump(parts []int, at int) string {
 	return strings.Join(out, ".")
 }
 
-// numbers reads a version as the numbers it is made of. A segment that is
-// not a number, or is too large to be one, makes the whole of it unreadable.
-func numbers(v string) ([]int, bool) {
+// Numbers reads a version as the numbers it is made of. A segment that is
+// not digits alone — a word, a sign, a space — or is too large to be a
+// number makes the whole of it unreadable, which keeps a codename or a
+// runner label out of an ordering that would mean nothing for it.
+func Numbers(v string) ([]int, bool) {
 	if v == "" {
 		return nil, false
 	}
 	parts := strings.Split(v, ".")
 	out := make([]int, 0, len(parts))
 	for _, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
+		// ParseUint refuses a sign, which Atoi would take as part of the
+		// number. The size keeps the value an int.
+		n, err := strconv.ParseUint(part, 10, strconv.IntSize-1)
+		if err != nil {
 			return nil, false
 		}
-		out = append(out, n)
+		out = append(out, int(n))
 	}
 	return out, true
 }

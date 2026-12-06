@@ -110,9 +110,14 @@ func TestAllowsReadsNothing(t *testing.T) {
 		">=4.2.*",
 		"~=4.2.*",
 		"==x.*",
-		// Not a version to do arithmetic on.
+		// Not a version to do arithmetic on, in a clause that is used or in
+		// an exclusion that is not.
 		"==4.2.0b1",
 		"==4.2.0+local",
+		">=4.2,<5,!=4.2.0b1",
+		// A compatible release needs a segment in front of the one it frees.
+		"~=4",
+		">=4,<5,~=4",
 		// PEP 440 gives every clause an operator.
 		"4.2.0",
 	} {

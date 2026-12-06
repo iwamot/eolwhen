@@ -65,6 +65,11 @@ func TestPoetryAllowsReadsNothing(t *testing.T) {
 		// is not Poetry.
 		"!=1.26.0",
 		">=4.2,<5,!=4.2.*",
+		// An exclusion is not used, but one that names no version, or one
+		// the arithmetic cannot read, leaves the rest unread too.
+		">=4.2,<5,!=x",
+		">=4.2,<5,!=+4.2",
+		">=4.2,<5,!=4.2.0b1",
 		// An operator in front of a wildcard is not Poetry, and a wildcard
 		// names a line only where what is left of it is a version.
 		"^1.2.*",

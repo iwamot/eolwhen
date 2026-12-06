@@ -204,14 +204,16 @@ func poetryAllows(constraint string) (span.Span, bool) {
 			s = s.AtLeast(line).Under(ceiling)
 			continue
 		}
+		// An exclusion is checked too, though it is not used: a clause
+		// that names no version is not a constraint to read the rest of.
+		if !span.Numeric(v) {
+			return span.Span{}, false
+		}
 		if op == "!=" {
 			// Excluding one version leaves the rest of its line, and a
 			// cycle is a line of versions, so the cycles the range reaches
 			// are the same with it or without it.
 			continue
-		}
-		if !span.Numeric(v) {
-			return span.Span{}, false
 		}
 		switch op {
 		// Poetry's caret and tilde are npm's: a caret holds the first

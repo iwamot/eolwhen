@@ -10,4 +10,12 @@ go 1.26
 
 require github.com/goccy/go-yaml v1.19.2
 
-require github.com/BurntSushi/toml v1.6.0
+require (
+	github.com/BurntSushi/toml v1.6.0
+	github.com/aquasecurity/go-pep440-version v0.0.1
+)
+
+require (
+	github.com/aquasecurity/go-version v0.0.1 // indirect
+	golang.org/x/xerrors v0.0.0-20231012003039-104605ab7028 // indirect
+)

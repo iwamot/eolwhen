@@ -3,7 +3,6 @@
 package cycle
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/span"
@@ -98,7 +97,7 @@ func Covering(v string, cycles []string) int {
 func Oldest(cycles []string) (string, bool) {
 	oldest, best := "", []int(nil)
 	for _, c := range cycles {
-		got, ok := numbers(c)
+		got, ok := span.Numbers(c)
 		if !ok {
 			continue
 		}
@@ -114,8 +113,8 @@ func Oldest(cycles []string) (string, bool) {
 // all, and a version that only runs out — 1.2 against 1.2.3 — is not before
 // it: it covers it.
 func Before(a, b string) bool {
-	x, okA := numbers(a)
-	y, okB := numbers(b)
+	x, okA := span.Numbers(a)
+	y, okB := span.Numbers(b)
 	if !okA || !okB {
 		return false
 	}
@@ -129,26 +128,6 @@ func less(x, y []int) bool {
 		}
 	}
 	return false
-}
-
-// numbers reads a version as the numbers it is made of. A segment that is
-// not a number makes the whole of it unreadable this way, which is what
-// keeps a codename or a runner label out of an ordering that would mean
-// nothing for it.
-func numbers(s string) ([]int, bool) {
-	parts := segments(s)
-	if len(parts) == 0 {
-		return nil, false
-	}
-	out := make([]int, 0, len(parts))
-	for _, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return nil, false
-		}
-		out = append(out, n)
-	}
-	return out, true
 }
 
 // Sole returns the one cycle a requirement can be in, when the cycles the
