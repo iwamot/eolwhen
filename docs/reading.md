@@ -130,11 +130,11 @@ A manifest also says what it asks of the host it runs on, and that is read as th
 
 ### Gemfile and gems.rb
 
-Each `gem` line is read, and reaches a product only through the gem names endoflife.date publishes.
+Each `gem` line is read, and reaches a product only through the gem names endoflife.date publishes. An exclusion of one version (`!= 6.1.3`) is read past, because it takes a version out of a release cycle and never the cycle itself; an exclusion of anything but a plain release (`!= 7.1.0.rc1`) sets the whole requirement aside.
 
 ### composer.json
 
-Each package in `require` and `require-dev` is read. One line is not a package at all: Composer reserves `php` for the version of the language the project runs on, so that key can only mean PHP — not because the name reads that way, but because Composer says so, which is the same kind of answer a `.python-version` gives. Its other reserved names are passed over: `ext-` and `lib-` ask for extensions, and `composer` and `hhvm` for the tooling, none of which is software with a release calendar of its own.
+Each package in `require` and `require-dev` is read. One line is not a package at all: Composer reserves `php` for the version of the language the project runs on, so that key can only mean PHP — not because the name reads that way, but because Composer says so, which is the same kind of answer a `.python-version` gives. Its other reserved names are passed over: `ext-` and `lib-` ask for extensions, and `composer` and `hhvm` for the tooling, none of which is software with a release calendar of its own. An exclusion of one version (`!=8.0.3`) is read past, as in a `Gemfile`; an exclusion of a whole line (`!=8.1.*`) or of anything but a plain release (`!=8.1.0-RC1`) sets the whole constraint aside.
 
 ### package.json
 
