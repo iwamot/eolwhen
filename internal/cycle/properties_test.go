@@ -76,20 +76,30 @@ var probes = []string{
 	"", ".9", ".10", "latest", "9.x", "9.x.1", "next", "bookworm", "macos-15",
 	"14.04", "14.10", "22.04", "18.04.6",
 	"2.7", "3.1", "3.2", "3.2.1", "3.10", "4.0", "1.2", "1.2.3", "1.21.5",
+	// A sign, a space or a digit from another script is not a number here,
+	// however a parser of numbers might read it.
+	"+9", "-0", "+1.10", "1.+9", " 9", "9 ", "٩", "1_0",
 }
 
 func versions() []string { return append(spellAll(grid(3)), probes...) }
 
-// numeric reads a cycle as numbers, or reports that a word is in it.
+// numeric reads a cycle as numbers, or reports that a word is in it. A
+// number is ASCII digits and nothing else, read one digit at a time.
 func numeric(s string) ([]int, bool) {
 	if s == "" {
 		return nil, false
 	}
 	var out []int
 	for part := range strings.SplitSeq(s, ".") {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
+		if part == "" {
 			return nil, false
+		}
+		n := 0
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return nil, false
+			}
+			n = n*10 + int(r-'0')
 		}
 		out = append(out, n)
 	}
