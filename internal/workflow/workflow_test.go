@@ -97,6 +97,38 @@ func TestRunsOn(t *testing.T) {
 	})
 }
 
+// TestImages covers the images a job runs in and beside, read as a Compose
+// service's image is; what a tag says beyond the version is the image
+// package's business.
+func TestImages(t *testing.T) {
+	t.Run("a container written as the image", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    container: node:20\n", want{"node", "20", 3})
+	})
+	t.Run("a container written as a mapping", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    container:\n      image: python:3.11\n      options: --cpus 1\n", want{"python", "3.11", 4})
+	})
+	t.Run("each service", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    services:\n      db:\n        image: postgres:16\n      cache:\n        image: redis:7.2\n",
+			want{"postgres", "16", 5}, want{"redis", "7.2", 7})
+	})
+	t.Run("the distribution a tag was built on", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    container: python:3.11-alpine3.19\n",
+			want{"python", "3.11", 3}, want{"alpine", "3.19", 3})
+	})
+	t.Run("the images a matrix lists, where they were written", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    strategy:\n      matrix:\n        image: [node:20, node:22]\n    container: ${{ matrix.image }}\n",
+			want{"node", "20", 5}, want{"node", "22", 5})
+	})
+	t.Run("a service a matrix value leaves out", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    strategy:\n      matrix:\n        db: ['', postgres:16]\n    services:\n      db:\n        image: ${{ matrix.db }}\n",
+			want{"postgres", "16", 5})
+	})
+	t.Run("the runner, the images and the steps of one job", func(t *testing.T) {
+		check(t, "jobs:\n  a:\n    runs-on: ubuntu-22.04\n    container: node:20\n    services:\n      db:\n        image: postgres:16\n    steps:\n      - uses: actions/setup-python@v5\n        with:\n          python-version: '3.12'\n",
+			want{Runners, "ubuntu-22.04", 3}, want{"node", "20", 4}, want{"postgres", "16", 7}, want{"python", "3.12", 11})
+	})
+}
+
 func TestSetup(t *testing.T) {
 	step := func(uses, input, value string) string {
 		return "jobs:\n  a:\n    steps:\n      - uses: " + uses + "\n        with:\n          " + input + ": " + value + "\n"
@@ -231,6 +263,12 @@ func TestReported(t *testing.T) {
 			"${{ matrix.dist }}", "takes its distribution from an expression"},
 		{"a range", "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n        with:\n          go-version: '^1.21'\n",
 			"^1.21", "is not a version"},
+		{"an image from a matrix that lists none", "jobs:\n  a:\n    container: ${{ matrix.image }}\n",
+			"${{ matrix.image }}", "takes its image from an expression"},
+		{"an image whose version is an expression", "jobs:\n  a:\n    services:\n      db:\n        image: postgres:${{ inputs.pg }}\n",
+			"${{ inputs.pg }}", "takes its version from a variable"},
+		{"an image that follows latest", "jobs:\n  a:\n    container:\n      image: node:latest\n",
+			"latest", "names latest, not a version"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ds, us, _ := Extract(".github/workflows/ci.yml", []byte(tt.body))
@@ -269,6 +307,13 @@ func TestNothing(t *testing.T) {
 		{"a runner written as a number", "jobs:\n  a:\n    runs-on: 2024\n"},
 		{"a runner with no value", "jobs:\n  a:\n    runs-on:\n"},
 		{"a version input that is a list", "jobs:\n  a:\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: [18, 20]\n"},
+		// An empty image is how a workflow leaves a container or a service
+		// out, often through a matrix, and scratch is the empty image.
+		{"an empty container", "jobs:\n  a:\n    container: ''\n"},
+		{"scratch", "jobs:\n  a:\n    container: scratch\n"},
+		{"a container with no image", "jobs:\n  a:\n    container:\n      options: --cpus 1\n"},
+		{"a container that is a list", "jobs:\n  a:\n    container: [node:20]\n"},
+		{"services that are not a mapping", "jobs:\n  a:\n    services: [postgres:16]\n"},
 		{"no workflow in it at all", "name: nothing\n"},
 		{"empty", ""},
 		{"not YAML", "\tthis: is: not: yaml\n  - [\n"},

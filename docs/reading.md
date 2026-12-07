@@ -89,7 +89,7 @@ A `mise.toml` key may carry a backend — `aqua:`, `go:`, `npm:` — and then it
 
 ## Dockerfiles
 
-Each `FROM` is read. An official image name can only mean one thing, because the library namespace is a short curated list. Outside that library anyone can name an image anything, so the name alone settles nothing — but endoflife.date publishes the Docker Hub repository each of its products ships under, as a purl. `opensearchproject/opensearch` is OpenSearch because upstream says so, and `FROM ghcr.io/acme/python:3.7` is still not Python, because nobody said so. An image nobody published a purl for is a declaration of software the catalog does not track, like `jq` in a tool list, and is set aside without a word.
+Each `FROM` is read, in a `Dockerfile`, in one named for a second build — `Dockerfile.dev` or `dev.Dockerfile` — and in a `Containerfile`. An official image name can only mean one thing, because the library namespace is a short curated list. Outside that library anyone can name an image anything, so the name alone settles nothing — but endoflife.date publishes the Docker Hub repository each of its products ships under, as a purl. `opensearchproject/opensearch` is OpenSearch because upstream says so, and `FROM ghcr.io/acme/python:3.7` is still not Python, because nobody said so. An image nobody published a purl for is a declaration of software the catalog does not track, like `jq` in a tool list, and is set aside without a word.
 
 `FROM python@sha256:...` with no tag is reported, because a digest does not say which version it is.
 
@@ -170,7 +170,9 @@ A moniker naming something that is not a runtime is looked up under the name it 
 
 ## GitHub workflows
 
-Every `.yml` and `.yaml` under `.github/workflows` is read for its `runs-on:` labels and for the versions given to `actions/setup-node`, `-python`, `-go`, `-dotnet`, `-java`, `ruby/setup-ruby` and `shivammathur/setup-php`.
+Every `.yml` and `.yaml` under `.github/workflows` is read for its `runs-on:` labels, for the images of each job's `container:` and `services:`, and for the versions given to `actions/setup-node`, `-python`, `-go`, `-dotnet`, `-java`, `ruby/setup-ruby` and `shivammathur/setup-php`.
+
+A job's `container:`, written as the image or as a mapping holding it in `image:`, and the `image:` of each of its `services:` are read as a Compose service's image is. An image written as `${{ matrix.image }}` is read through the job's matrix, each value at the line it was written on, as a runner label is. An empty image declares nothing: it is how a workflow leaves a container or a service out, often through a matrix value.
 
 ### Runner labels
 
