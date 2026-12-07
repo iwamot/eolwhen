@@ -1,10 +1,12 @@
 // Package workflow reads GitHub Actions workflows: the runner each job asks
-// for, and the language versions the setup-* actions are told to install.
+// for, the images it runs its steps in and beside, and the language versions
+// the setup-* actions are told to install.
 //
-// Both are places where the declaration decides the software without anything
-// having to be guessed from the text. A runner label is a cycle name in
-// endoflife.date's runner-image product, and an action name says which
-// runtime its version input is about.
+// Each is a place where the declaration decides the software without
+// anything having to be guessed from the text. A runner label is a cycle name
+// in endoflife.date's runner-image product, an image is read as a Compose
+// service's is, and an action name says which runtime its version input is
+// about.
 package workflow
 
 import (
@@ -13,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/image"
 	"github.com/iwamot/eolwhen/internal/ruby"
 	"github.com/iwamot/eolwhen/internal/yamlfile"
 )
@@ -171,8 +174,9 @@ func (r *reader) report(e yamlfile.Entry, product, text, reason string, moving b
 	}
 }
 
-// job reads one job: the runner it asks for and the steps it runs, with the
-// job's matrix in hand, and each step with the env: it sees.
+// job reads one job: the runner it asks for, the images of its container and
+// services, and the steps it runs, with the job's matrix in hand, and each
+// step with the env: it sees.
 func (r *reader) job(job yamlfile.Entry, workflow env) {
 	entries, ok := job.Mapping()
 	if !ok {
@@ -182,6 +186,16 @@ func (r *reader) job(job yamlfile.Entry, workflow env) {
 	vars := workflow.with(entries)
 	if e, ok := yamlfile.Find(entries, "runs-on"); ok {
 		r.runsOn(e, m)
+	}
+	if e, ok := yamlfile.Find(entries, "container"); ok {
+		r.container(e, m)
+	}
+	if e, ok := yamlfile.Find(entries, "services"); ok {
+		if byID, ok := e.Mapping(); ok {
+			for _, svc := range byID {
+				r.container(svc, m)
+			}
+		}
 	}
 	steps, ok := yamlfile.Find(entries, "steps")
 	if !ok {
@@ -388,6 +402,50 @@ func (r *reader) label(e yamlfile.Entry, m matrix) {
 		r.report(e, "", label, "names latest, not a version", true)
 	default:
 		r.declare(e, Runners, catalogLabel(label))
+	}
+}
+
+// container reads the image of a job's container or of one of its services.
+// A container may be written as the image alone or as a mapping holding it
+// in image:, and a service only as the mapping.
+func (r *reader) container(e yamlfile.Entry, m matrix) {
+	if entries, ok := e.Mapping(); ok {
+		img, ok := yamlfile.Find(entries, "image")
+		if !ok {
+			return
+		}
+		e = img
+	}
+	r.image(e, m)
+}
+
+// image reads one image reference. A reference that is one matrix key is
+// read through the values the matrix lists, each where it was written, as a
+// runner label is.
+func (r *reader) image(e yamlfile.Entry, m matrix) {
+	ref, ok := e.Scalar()
+	// An empty image is how a workflow leaves a container or a service out,
+	// often through a matrix value, so there is nothing to look up.
+	if !ok || ref == "" || image.Skip(ref) {
+		return
+	}
+	if vs, named, listed := m.lookup(ref); named {
+		if !listed {
+			r.report(e, "", oneLine(ref), "takes its image from an expression", false)
+			return
+		}
+		for _, v := range vs {
+			r.image(v, nil)
+		}
+		return
+	}
+	ns, u, ok := image.Read(ref)
+	if !ok {
+		r.report(e, u.Product, oneLine(u.Text), u.Reason, u.Moving)
+		return
+	}
+	for _, n := range ns {
+		r.declare(e, n.Product, n.Version)
 	}
 }
 

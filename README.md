@@ -52,7 +52,7 @@ Or download a prebuilt binary from the [Releases page](https://github.com/iwamot
 | `.go-version`, `go.mod` (the `go` directive) | Go |
 | `.terraform-version` | Terraform |
 | `mise.toml`, `.mise.toml`, `.tool-versions` | each tool listed under a bare name, and each package a `mise.toml` key names through a backend |
-| `Dockerfile`, `Dockerfile.*` | whatever each `FROM` names — an official image, or any image endoflife.date publishes a purl for — and the distribution its tag was built on |
+| `Dockerfile`, `Dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile`, `Containerfile.*` | whatever each `FROM` names — an official image, or any image endoflife.date publishes a purl for — and the distribution its tag was built on |
 | `compose*.yml`, `docker-compose*.yml` (and `.yaml`) | the same, for each service's `image:`, unless the service has a `build:` and the image is what it builds |
 | `Gemfile`, `gems.rb` | each `gem` whose name endoflife.date publishes as a gem — the framework the application sits on, not the libraries around it |
 | `composer.json` | each package in `require` and `require-dev` whose name endoflife.date publishes, and the `php` the project runs on |
@@ -61,7 +61,7 @@ Or download a prebuilt binary from the [Releases page](https://github.com/iwamot
 | `requirements*.txt`, and any `.txt` in a `requirements/` directory | the same, one requirement per line |
 | `*.csproj`, `*.fsproj`, `*.vbproj` | the target framework the project runs on — Microsoft .NET, or the .NET Framework |
 | `pom.xml` | the `<parent>` it builds on and each `<dependency>` whose group and artifact endoflife.date publishes, where this file settles the version |
-| `.github/workflows/*.yml` (and `.yaml`) | the `runs-on:` runner images, and the versions given to `actions/setup-node`, `-python`, `-go`, `-dotnet`, `-java`, `ruby/setup-ruby` and `shivammathur/setup-php`, including the ones a job's `strategy.matrix` lists and the ones an `env:` sets |
+| `.github/workflows/*.yml` (and `.yaml`) | the `runs-on:` runner images, the images of each job's `container:` and `services:`, and the versions given to `actions/setup-node`, `-python`, `-go`, `-dotnet`, `-java`, `ruby/setup-ruby` and `shivammathur/setup-php`, including the ones a job's `strategy.matrix` lists and the ones an `env:` sets |
 
 The directory is searched to the bottom, so a monorepo's `packages/web/.nvmrc` and a `docker/Dockerfile` are both found. Directories holding somebody else's code — `node_modules`, `vendor`, `third_party`, `.venv`, `.git` and the like — are skipped, because a `.nvmrc` inside a dependency is its author's declaration and not this directory's.
 
@@ -225,8 +225,9 @@ Declarations are read from the runtime version files (.python-version,
 .tool-versions), the FROM lines of Dockerfiles and the images of Compose
 services, the frameworks named in Gemfile, composer.json, package.json,
 pyproject.toml, requirements.txt and pom.xml, the target framework of .NET
-project files, and the runners and setup-* versions of GitHub workflows,
-then matched against endoflife.date. How each kind of line is read:
+project files, and the runners, images and setup-* versions of GitHub
+workflows, then matched against endoflife.date. How each kind of line is
+read:
 https://github.com/iwamot/eolwhen/blob/main/docs/reading.md
 
 Options:

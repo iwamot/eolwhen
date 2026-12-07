@@ -55,8 +55,9 @@ Declarations are read from the runtime version files (.python-version,
 .tool-versions), the FROM lines of Dockerfiles and the images of Compose
 services, the frameworks named in Gemfile, composer.json, package.json,
 pyproject.toml, requirements.txt and pom.xml, the target framework of .NET
-project files, and the runners and setup-* versions of GitHub workflows,
-then matched against endoflife.date. How each kind of line is read:
+project files, and the runners, images and setup-* versions of GitHub
+workflows, then matched against endoflife.date. How each kind of line is
+read:
 https://github.com/iwamot/eolwhen/blob/main/docs/reading.md
 
 Options:

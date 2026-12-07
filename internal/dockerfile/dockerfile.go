@@ -11,10 +11,21 @@ import (
 )
 
 // Matches reports whether a file name is a Dockerfile. Both the plain name
-// and the suffixed variants that hold a second build — Dockerfile.dev,
-// Dockerfile.ci — are read.
+// and the variants that hold a second build are read, with the build's name
+// after the file's — Dockerfile.dev — or before it — dev.Dockerfile. A
+// Containerfile is the same file under another name.
 func Matches(name string) bool {
-	return name == "Dockerfile" || strings.HasPrefix(name, "Dockerfile.")
+	for _, file := range []string{"Dockerfile", "Containerfile"} {
+		if name == file || strings.HasPrefix(name, file+".") {
+			return true
+		}
+	}
+	for _, ext := range []string{".Dockerfile", ".dockerfile"} {
+		if stem, ok := strings.CutSuffix(name, ext); ok && stem != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Extract reads every FROM in the file.
