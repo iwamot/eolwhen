@@ -3,6 +3,7 @@
 package cycle
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/span"
@@ -32,7 +33,7 @@ func Match(v string, cycles []string) (string, bool) {
 		if len(got) == 0 || len(got) > len(want) {
 			continue
 		}
-		if !equal(want[:len(got)], got) {
+		if !slices.Equal(want[:len(got)], got) {
 			continue
 		}
 		if len(got) > bestLen {
@@ -55,15 +56,6 @@ func segments(s string) []string {
 	return parts
 }
 
-func equal(a, b []string) bool {
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // Covering counts the cycles that fall under v, which is the other direction
 // from Match: v's segments are a prefix of the cycle's rather than the other
 // way round.
@@ -83,7 +75,7 @@ func Covering(v string, cycles []string) int {
 		if len(got) <= len(want) {
 			continue
 		}
-		if equal(got[:len(want)], want) {
+		if slices.Equal(got[:len(want)], want) {
 			n++
 		}
 	}

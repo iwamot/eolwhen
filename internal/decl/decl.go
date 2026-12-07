@@ -7,6 +7,7 @@
 package decl
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/iwamot/eolwhen/internal/span"
@@ -49,15 +50,12 @@ type Source struct {
 	Line int
 }
 
-// Before orders one place in the directory against another: as a path, and
+// Compare orders one place in the directory against another: as a path, and
 // then as a number rather than as text, so a Dockerfile's line 8 comes
 // before its line 62 instead of after it. It is what lets a list of places
 // read down the directory in one direction.
-func (s Source) Before(o Source) bool {
-	if s.File != o.File {
-		return s.File < o.File
-	}
-	return s.Line < o.Line
+func (s Source) Compare(o Source) int {
+	return cmp.Or(cmp.Compare(s.File, o.File), cmp.Compare(s.Line, o.Line))
 }
 
 func (s Source) String() string {

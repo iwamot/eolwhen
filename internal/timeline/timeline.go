@@ -3,10 +3,10 @@
 package timeline
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -131,14 +131,8 @@ func Past(now time.Time, f Finding) bool { return Days(now, f) <= 0 }
 // a Dockerfile that names the same image in four stages would otherwise put
 // line 8 after line 62.
 func Sort(fs []Finding) {
-	sort.SliceStable(fs, func(i, j int) bool {
-		if !fs[i].EOL.Equal(fs[j].EOL) {
-			return fs[i].EOL.Before(fs[j].EOL)
-		}
-		if fs[i].What() != fs[j].What() {
-			return fs[i].What() < fs[j].What()
-		}
-		return fs[i].Source.Before(fs[j].Source)
+	slices.SortStableFunc(fs, func(a, b Finding) int {
+		return cmp.Or(a.EOL.Compare(b.EOL), cmp.Compare(a.What(), b.What()), a.Source.Compare(b.Source))
 	})
 }
 

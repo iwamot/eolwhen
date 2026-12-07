@@ -65,26 +65,26 @@ func TestDeclWhat(t *testing.T) {
 	}
 }
 
-func TestSourceBefore(t *testing.T) {
+func TestSourceCompare(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		a, b Source
-		want bool
+		want int
 	}{
 		// Files sort as paths, so a directory's contents stay together.
-		{"an earlier file", Source{File: "Dockerfile"}, Source{File: "compose.yml"}, true},
-		{"a later file", Source{File: "compose.yml"}, Source{File: "Dockerfile"}, false},
+		{"an earlier file", Source{File: "Dockerfile"}, Source{File: "compose.yml"}, -1},
+		{"a later file", Source{File: "compose.yml"}, Source{File: "Dockerfile"}, 1},
 		// Lines sort as numbers: line 8 comes before line 62, which reading
 		// them as text would get backwards.
-		{"an earlier line", Source{File: "Dockerfile", Line: 8}, Source{File: "Dockerfile", Line: 62}, true},
-		{"a later line", Source{File: "Dockerfile", Line: 62}, Source{File: "Dockerfile", Line: 8}, false},
+		{"an earlier line", Source{File: "Dockerfile", Line: 8}, Source{File: "Dockerfile", Line: 62}, -1},
+		{"a later line", Source{File: "Dockerfile", Line: 62}, Source{File: "Dockerfile", Line: 8}, 1},
 		// A file whose whole content is the declaration has no line, and is
-		// before nothing in it.
-		{"the same place", Source{File: ".nvmrc"}, Source{File: ".nvmrc"}, false},
+		// the same place as itself.
+		{"the same place", Source{File: ".nvmrc"}, Source{File: ".nvmrc"}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.a.Before(tt.b); got != tt.want {
-				t.Errorf("%s.Before(%s) = %v; want %v", tt.a, tt.b, got, tt.want)
+			if got := tt.a.Compare(tt.b); got != tt.want {
+				t.Errorf("%s.Compare(%s) = %d; want %d", tt.a, tt.b, got, tt.want)
 			}
 		})
 	}
