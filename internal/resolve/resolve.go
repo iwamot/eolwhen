@@ -3,7 +3,7 @@
 package resolve
 
 import (
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/catalog"
@@ -143,7 +143,7 @@ func (r *Result) order() {
 // bySource orders a list of set-aside lines by where each one was found.
 // Each kind keeps that in a field of its own, so the caller says which.
 func bySource[T any](xs []T, at func(T) decl.Source) {
-	sort.SliceStable(xs, func(i, j int) bool { return at(xs[i]).Before(at(xs[j])) })
+	slices.SortStableFunc(xs, func(a, b T) int { return at(a).Compare(at(b)) })
 }
 
 func tracked(c *catalog.Catalog, ecosystem, name string) bool {
