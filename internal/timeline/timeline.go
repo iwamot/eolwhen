@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/iwamot/eolwhen/internal/decl"
 )
@@ -36,6 +37,43 @@ type Finding struct {
 	Page    string
 	EOL     time.Time
 	Source  decl.Source
+	// Later are the cycles of the product newer than this one, oldest
+	// first, which is where Upgrade looks for the nearest one still
+	// supported.
+	Later []Successor
+}
+
+// Successor is a cycle newer than the one a finding fell in, with what
+// upstream says about its end: a day, or no day and whether support has
+// ended anyway.
+type Successor struct {
+	Cycle string
+	EOL   time.Time
+	Dated bool
+	Ended bool
+}
+
+// Upgrade names the oldest cycle newer than an expired finding's that is
+// still supported, which is how far the line has to move to be supported
+// again. It answers only for a finding whose support has ended: one still
+// ahead has nothing to move to yet.
+//
+// Newer is the point. An older cycle can outlive a newer one — an LTS line
+// kept up after the release that followed it went out of support — and
+// moving a line back to it is not what the row is asking for. And a product
+// whose cycles are words has none newer, since words have no order: the
+// runner images name theirs macos-15 and ubuntu-24.04, and the oldest
+// supported of those is not where an ubuntu job goes next.
+func Upgrade(now time.Time, f Finding) (string, bool) {
+	if !Past(now, f) {
+		return "", false
+	}
+	for _, s := range f.Later {
+		if s.Dated && day(s.EOL).After(day(now)) || !s.Dated && !s.Ended {
+			return s.Cycle, true
+		}
+	}
+	return "", false
 }
 
 // How a declaration's name reached its product. A name table, a registry
@@ -180,33 +218,48 @@ func Distance(now time.Time, f Finding) string {
 // There is no header, so every line of stdout is a finding and awk can read
 // the columns without skipping one.
 //
+// An expired row also says where to move: the oldest newer cycle still
+// supported, as → 3.11 after what it names. The column is there only when
+// some row has one, so a table with nothing expired reads as it did before
+// the column existed, and a row with nothing to move to leaves it blank.
+//
 // One row is one release cycle, however many lines declared it. What the
 // reader has to deal with is that Debian 11 stops getting security fixes,
 // and a multi-stage Dockerfile naming the same base three times is one thing
 // to deal with and not three; the places follow as the list of what to go
 // and change.
 func Table(fs []Finding, now time.Time) string {
-	rows := make([][3]string, 0, len(fs))
+	rows := make([][4]string, 0, len(fs))
 	var where []string
 	for _, group := range fold(fs) {
 		f := group[0]
-		rows = append(rows, [3]string{
+		to := ""
+		if c, ok := Upgrade(now, f); ok {
+			to = "→ " + c
+		}
+		rows = append(rows, [4]string{
 			Distance(now, f),
 			f.EOL.Format(time.DateOnly),
 			f.What(),
+			to,
 		})
 		where = append(where, sources(group))
 	}
-	var width [3]int
+	// fmt pads by code points, so the widths are counted the same way: the
+	// arrow is one character on the screen and three bytes.
+	var width [4]int
 	for _, r := range rows {
 		for i := range r {
-			width[i] = max(width[i], len(r[i]))
+			width[i] = max(width[i], utf8.RuneCountInString(r[i]))
 		}
 	}
 	var b strings.Builder
 	for i, r := range rows {
-		fmt.Fprintf(&b, "%*s  %-*s  %-*s  %s\n",
-			width[0], r[0], width[1], r[1], width[2], r[2], where[i])
+		fmt.Fprintf(&b, "%*s  %-*s  %-*s  ", width[0], r[0], width[1], r[1], width[2], r[2])
+		if width[3] > 0 {
+			fmt.Fprintf(&b, "%-*s  ", width[3], r[3])
+		}
+		fmt.Fprintf(&b, "%s\n", where[i])
 	}
 	return b.String()
 }
@@ -351,6 +404,10 @@ type entry struct {
 	Dated   string `json:"dated"`
 	Link    string `json:"link"`
 	Source  string `json:"source"`
+	// Upgrade is the cycle the table's arrow names, and null where the
+	// table leaves it blank: support has not ended, or nothing newer is
+	// supported.
+	Upgrade *string `json:"upgrade"`
 }
 
 // unreadable carries the product apart from the text when the file named
@@ -388,6 +445,10 @@ func JSON(r Report, now time.Time) string {
 		Skipped:    []skipped{},
 	}
 	for _, f := range r.Findings {
+		var upgrade *string
+		if c, ok := Upgrade(now, f); ok {
+			upgrade = &c
+		}
 		doc.Findings = append(doc.Findings, entry{
 			Product: f.Product,
 			Cycle:   f.Cycle,
@@ -399,6 +460,7 @@ func JSON(r Report, now time.Time) string {
 			Dated:   f.Dated,
 			Link:    f.Page,
 			Source:  f.Source.String(),
+			Upgrade: upgrade,
 		})
 	}
 	for _, u := range r.Unreadable {

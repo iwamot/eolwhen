@@ -34,19 +34,21 @@ A version older than every cycle endoflife.date tracks gets a row of its own. A 
 
 ```
 $ eolwhen
--2270d  2020-07-01  redis <4.0  compose.yml:12
+-2270d  2020-07-01  redis <4.0  → 6.2  compose.yml:12
 ```
+
+A row whose support has ended also names where the line can go: the oldest cycle newer than the one it fell in that is still supported, either dated after today or not dated and not called out of support. Only newer cycles count. An older one can outlive a newer one — a long-term release kept up after the release that followed it went out of support — and moving a line back to it is not what the row asks. The runner images name their cycles with words, which have no order, so their rows name nothing: the oldest supported label is not where an `ubuntu` job goes next.
 
 ## What a row was worked out from
 
-A row is three columns however it was arrived at, and it was not always arrived at the same way. The name may be the catalog's own, one of the aliases it lists, a package name upstream publishes for a registry, the Docker Hub repository a product publishes under, or a codename that names the software and the version at once. The day may be the cycle's own, or the one carried over from the oldest cycle tracked. `--verbose` says which, for every row it printed, and the address at the end is the product's page as endoflife.date publishes it — read from the catalog rather than built out of the name, which would be a guess about somebody else's routing:
+A row reads the same however it was arrived at, and it was not always arrived at the same way. The name may be the catalog's own, one of the aliases it lists, a package name upstream publishes for a registry, the Docker Hub repository a product publishes under, or a codename that names the software and the version at once. The day may be the cycle's own, or the one carried over from the oldest cycle tracked. `--verbose` says which, for every row it printed, and the address at the end is the product's page as endoflife.date publishes it — read from the catalog rather than built out of the name, which would be a guess about somebody else's routing:
 
 ```
 $ eolwhen --verbose
 eolwhen: compose.yml:9: 3.2 is redis <7.2, matched by name; no cycle covers it, so the date is the day 7.2 ended, which support for anything older had run out by — https://endoflife.date/redis
 eolwhen: .nvmrc:1: 22.11.0 is nodejs 22, matched by an alias endoflife.date lists; the date is that cycle's own — https://endoflife.date/nodejs
--258d  2026-01-01  redis <7.2  compose.yml:9
-+226d  2027-04-30  nodejs 22   .nvmrc:1
+-258d  2026-01-01  redis <7.2  → 8.0  compose.yml:9
++226d  2027-04-30  nodejs 22          .nvmrc:1
 ```
 
 `--json` carries the same as fields on each entry: `version` is the version read from the line, which the cycle no longer shows — 2.7.18 and 2.7.9 are both python 2.7, and the line is what says which one is there to change. It is the version as read rather than the text around it: a leading `v` or runtime name such as `ruby-`, a trailing `.x`, and the variant after an image tag's version fall away, and one tag can give two, as `python:3.8-slim-buster` gives `3.8` for Python and `buster` for Debian. A manifest's requirement is kept as written, `^7.16.0` and all, since the operator is part of what it says. `matched` is `name`, `alias`, `package`, `image` or `codename`. `dated` is `cycle` when the day is the cycle's own and `predates` when it was carried over from the oldest cycle tracked. `link` is the product's page.
