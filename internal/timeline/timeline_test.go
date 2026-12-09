@@ -323,3 +323,64 @@ func TestPredatingCycle(t *testing.T) {
 		t.Errorf("OldestCycle(%q) = %q; want %q", name, got, "4.0")
 	}
 }
+
+// TestUpgrade: an expired row names the oldest newer cycle still supported.
+// Each case is one way a later cycle can be supported or not, and one way a
+// row can have nothing to move to.
+func TestUpgrade(t *testing.T) {
+	dated := func(cycle, eol string) Successor { return Successor{Cycle: cycle, EOL: at(eol), Dated: true} }
+	current := func(cycle string) Successor { return Successor{Cycle: cycle} }
+	ended := func(cycle string) Successor { return Successor{Cycle: cycle, Ended: true} }
+	expired := func(later ...Successor) Finding {
+		f := find("python", "3.8", "2024-10-07", "mise.toml")
+		f.Later = later
+		return f
+	}
+	cases := []struct {
+		name string
+		f    Finding
+		want string
+	}{
+		{"the first newer cycle still dated ahead", expired(dated("3.9", "2025-10-31"), dated("3.10", "2026-10-31"), dated("3.11", "2027-10-31")), "3.10"},
+		{"a newer cycle with no date yet is supported", expired(dated("3.9", "2025-10-31"), current("3.14")), "3.14"},
+		{"a cycle ending today is already out", expired(dated("3.9", "2026-09-16"), dated("3.10", "2026-09-17")), "3.10"},
+		{"a cycle upstream ended without a date is out", expired(ended("3.9"), dated("3.10", "2026-10-31")), "3.10"},
+		{"every newer cycle is out", expired(dated("3.9", "2025-10-31"), ended("3.10")), ""},
+		{"nothing newer", expired(), ""},
+		{"a row still ahead has nothing to move to", Finding{Product: "python", Cycle: "3.11", EOL: at("2027-10-31"), Later: []Successor{current("3.14")}}, ""},
+	}
+	for _, c := range cases {
+		got, ok := Upgrade(now, c.f)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("%s: Upgrade = %q, %v; want %q", c.name, got, ok, c.want)
+		}
+	}
+}
+
+// TestTableUpgrade: an expired row says where to move after what it names,
+// a row with nowhere to move leaves the column blank, and the arrow counts
+// as one character in the alignment.
+func TestTableUpgrade(t *testing.T) {
+	py := find("python", "3.8", "2024-10-07", "mise.toml")
+	py.Later = []Successor{{Cycle: "3.11", EOL: at("2027-10-31"), Dated: true}}
+	node := find("nodejs", "24", "2028-04-30", ".nvmrc")
+	want := "-709d  2024-10-07  python 3.8  → 3.11  mise.toml\n" +
+		"+592d  2028-04-30  nodejs 24           .nvmrc\n"
+	if got := Table([]Finding{py, node}, now); got != want {
+		t.Errorf("Table =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestJSONUpgrade: the document carries the cycle the arrow names, and null
+// where the table leaves the column blank.
+func TestJSONUpgrade(t *testing.T) {
+	py := find("python", "3.8", "2024-10-07", "mise.toml")
+	py.Later = []Successor{{Cycle: "3.11", EOL: at("2027-10-31"), Dated: true}}
+	node := find("nodejs", "24", "2028-04-30", ".nvmrc")
+	got := JSON(Report{Findings: []Finding{py, node}}, now)
+	for _, want := range []string{`"upgrade": "3.11"`, `"upgrade": null`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("JSON lacks %s:\n%s", want, got)
+		}
+	}
+}

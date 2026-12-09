@@ -9,6 +9,7 @@ import (
 	"github.com/iwamot/eolwhen/internal/catalog"
 	"github.com/iwamot/eolwhen/internal/cycle"
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/span"
 	"github.com/iwamot/eolwhen/internal/timeline"
 )
 
@@ -277,7 +278,32 @@ func (r *Result) place(f found, release catalog.Release) {
 		Page:    f.product.Page(),
 		EOL:     eol,
 		Source:  f.from.Source,
+		Later:   later(f.product, timeline.OldestCycle(f.cycle)),
 	})
+}
+
+// later lists the cycles of a product newer than the one a declaration fell
+// in, oldest first. A predating row's cycle names the oldest one tracked, and
+// everything after it is newer than the version declared. A product whose
+// cycles are words has nothing newer to list, because words have no order to
+// be newer in.
+func later(p catalog.Product, from string) []timeline.Successor {
+	var out []timeline.Successor
+	for _, r := range p.Releases {
+		if !cycle.Before(from, r.Name) {
+			continue
+		}
+		eol, dated := r.EOL()
+		out = append(out, timeline.Successor{Cycle: r.Name, EOL: eol, Dated: dated, Ended: r.IsEOL})
+	}
+	// Every cycle listed is numbered, having been compared as numbers to get
+	// here, so the order is the order of its numbers.
+	slices.SortFunc(out, func(a, b timeline.Successor) int {
+		x, _ := span.Numbers(a.Cycle)
+		y, _ := span.Numbers(b.Cycle)
+		return slices.Compare(x, y)
+	})
+	return out
 }
 
 // unmatched says why a version reached no cycle, and whether the line was

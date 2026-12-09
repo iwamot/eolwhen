@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -715,5 +716,61 @@ func TestAllCarriesNoPageWhenUpstreamPublishedNone(t *testing.T) {
 	r := All(load(t), []decl.Decl{{Product: "python", Version: "2.7.18", Source: src("a")}}, nil)
 	if len(r.Findings) != 1 || r.Findings[0].Page != "" {
 		t.Fatalf("Findings = %+v; want the one row with no page", r.Findings)
+	}
+}
+
+// TestAllListsLaterCycles: a finding carries the cycles newer than its own,
+// oldest first by number, and never an older one that may outlive it.
+func TestAllListsLaterCycles(t *testing.T) {
+	cycles := func(ss []timeline.Successor) []string {
+		var out []string
+		for _, s := range ss {
+			out = append(out, s.Cycle)
+		}
+		return out
+	}
+	cases := []struct {
+		name  string
+		d     decl.Decl
+		want  []string
+		dated []bool
+	}{
+		{"newer only, ordered as numbers rather than text", decl.Decl{Product: "python", Version: "2.7"}, []string{"3.1", "3.10"}, []bool{true, true}},
+		{"an older cycle is left out", decl.Decl{Product: "python", Version: "3.1"}, []string{"3.10"}, []bool{true}},
+		{"a predating row lists everything after the oldest", decl.Decl{Product: "redis", Version: "3.2"}, []string{"7.4", "8.0"}, []bool{true, false}},
+		{"cycles named with words have nothing newer", decl.Decl{Product: "runners", Version: "macos-15"}, nil, nil},
+	}
+	for _, c := range cases {
+		c.d.Source = src("f")
+		r := All(load(t), []decl.Decl{c.d}, nil)
+		if len(r.Findings) != 1 {
+			t.Fatalf("%s: Findings = %+v; want 1", c.name, r.Findings)
+		}
+		later := r.Findings[0].Later
+		if got := cycles(later); !slices.Equal(got, c.want) {
+			t.Errorf("%s: Later = %v; want %v", c.name, got, c.want)
+			continue
+		}
+		for i, s := range later {
+			if s.Dated != c.dated[i] {
+				t.Errorf("%s: %s Dated = %v; want %v", c.name, s.Cycle, s.Dated, c.dated[i])
+			}
+		}
+	}
+}
+
+// TestAllCarriesAnEndedLaterCycle: a newer cycle upstream ended without a
+// date is listed as ended, so Upgrade passes over it.
+func TestAllCarriesAnEndedLaterCycle(t *testing.T) {
+	c, err := catalog.Decode([]byte(`{"result":[{"name":"metabase","aliases":[],"releases":[
+	  {"name":"0.50","eolFrom":null,"isEol":true},
+	  {"name":"0.46","eolFrom":"2024-01-01"}
+	]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := All(c, []decl.Decl{{Product: "metabase", Version: "0.46", Source: src("f")}}, nil)
+	if len(r.Findings) != 1 || len(r.Findings[0].Later) != 1 || !r.Findings[0].Later[0].Ended {
+		t.Errorf("Findings = %+v; want 0.50 listed as ended", r.Findings)
 	}
 }

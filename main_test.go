@@ -418,8 +418,8 @@ func TestReport(t *testing.T) {
 			name: "expired and ahead, oldest first",
 			a:    cliArgs{dir: "."},
 			ds:   []decl.Decl{ahead, expired},
-			wantOut: "-2450d  2020-01-01  python 2.7  .python-version:1\n" +
-				" +226d  2027-04-30  nodejs 22   .nvmrc:1\n",
+			wantOut: "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n" +
+				" +226d  2027-04-30  nodejs 22           .nvmrc:1\n",
 			wantCode: exitPast,
 		},
 		{
@@ -433,7 +433,7 @@ func TestReport(t *testing.T) {
 			name:     "a window hides what is far ahead, never what expired",
 			a:        cliArgs{dir: ".", withinSet: true, within: 90 * 24 * time.Hour, withinText: "90d"},
 			ds:       []decl.Decl{ahead, expired},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantErr:  []string{"1 more declaration expires further out than 90d"},
 			wantCode: exitPast,
 		},
@@ -442,7 +442,7 @@ func TestReport(t *testing.T) {
 			a:        cliArgs{dir: "."},
 			ds:       []decl.Decl{expired},
 			us:       []decl.Unreadable{unread},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantErr:  []string{".node-version:1: lts/iron names a moving target"},
 			wantCode: exitPast,
 		},
@@ -451,7 +451,7 @@ func TestReport(t *testing.T) {
 			a:        cliArgs{dir: "."},
 			ds:       []decl.Decl{expired},
 			sk:       []decl.Skipped{{File: "compose.yml", Reason: decl.NotYAML}},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantCode: exitPast,
 		},
 		{
@@ -459,7 +459,7 @@ func TestReport(t *testing.T) {
 			a:        cliArgs{dir: ".", verbose: true},
 			ds:       []decl.Decl{expired},
 			sk:       []decl.Skipped{{File: "compose.yml", Reason: decl.NotYAML}},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantErr:  []string{"compose.yml: not YAML, so nothing in it was read"},
 			wantCode: exitPast,
 		},
@@ -484,7 +484,7 @@ func TestReport(t *testing.T) {
 			a:        cliArgs{dir: "."},
 			ds:       []decl.Decl{expired},
 			us:       []decl.Unreadable{{Source: at2("mise.toml", 2), Product: "jq", Text: "latest", Reason: "names a moving target, not a version"}},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantErr:  nil,
 			wantCode: exitPast,
 		},
@@ -493,7 +493,7 @@ func TestReport(t *testing.T) {
 			a:        cliArgs{dir: ".", verbose: true},
 			ds:       []decl.Decl{expired},
 			us:       []decl.Unreadable{{Source: at2("mise.toml", 2), Product: "jq", Text: "latest", Reason: "names a moving target, not a version"}},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantErr:  []string{"mise.toml:2: jq latest is not tracked by endoflife.date"},
 			wantCode: exitPast,
 		},
@@ -502,7 +502,7 @@ func TestReport(t *testing.T) {
 			a:        cliArgs{dir: "."},
 			ds:       []decl.Decl{expired},
 			us:       []decl.Unreadable{{Source: at2("mise.toml", 2), Product: "node", Text: "latest", Reason: "names a moving target, not a version"}},
-			wantOut:  "-2450d  2020-01-01  python 2.7  .python-version:1\n",
+			wantOut:  "-2450d  2020-01-01  python 2.7  → 3.13  .python-version:1\n",
 			wantErr:  []string{"mise.toml:2: node latest names a moving target, not a version"},
 			wantCode: exitPast,
 		},
@@ -805,15 +805,15 @@ func TestRunCorpus(t *testing.T) {
 	var so, se bytes.Buffer
 	code := report(cliArgs{dir: dir}, c, ds, us, sk, now, &so, &se)
 	want := "" +
-		"-1388d  2022-11-28  php 7.4                                    composer.json:3\n" +
-		"-1331d  2023-01-24  laravel 8                                  composer.json:5\n" +
-		"-1279d  2023-03-17  opensearch 1.3                             docker-compose.yml:3\n" +
-		" -715d  2024-10-01  rails 6.1                                  Gemfile:2\n" +
-		" -320d  2025-10-31  python 3.9                                 .github/workflows/ci.yml:8\n" +
-		" -258d  2026-01-01  redis <7.2                                 docker-compose.yml:7\n" +
-		"  -16d  2026-08-31  debian 11                                  Dockerfile:2,4\n" +
-		" +197d  2027-04-01  github-actions-runner-images ubuntu-22.04  .github/workflows/ci.yml:7\n" +
-		" +410d  2027-10-31  python 3.11                                Dockerfile:2,4\n"
+		"-1388d  2022-11-28  php 7.4                                            composer.json:3\n" +
+		"-1331d  2023-01-24  laravel 8                                          composer.json:5\n" +
+		"-1279d  2023-03-17  opensearch 1.3                                     docker-compose.yml:3\n" +
+		" -715d  2024-10-01  rails 6.1                                          Gemfile:2\n" +
+		" -320d  2025-10-31  python 3.9                                 → 3.11  .github/workflows/ci.yml:8\n" +
+		" -258d  2026-01-01  redis <7.2                                 → 8.0   docker-compose.yml:7\n" +
+		"  -16d  2026-08-31  debian 11                                          Dockerfile:2,4\n" +
+		" +197d  2027-04-01  github-actions-runner-images ubuntu-22.04          .github/workflows/ci.yml:7\n" +
+		" +410d  2027-10-31  python 3.11                                        Dockerfile:2,4\n"
 	if so.String() != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", so.String(), want)
 	}

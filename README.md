@@ -79,6 +79,15 @@ $ eolwhen ../some-fresh-checkout
 +1141d  2029-10-31  python 3.13  .python-version:1
 ```
 
+A row whose support has ended also names the oldest newer cycle still supported, which is the least the line has to move to be supported again. Newer is the point: an older cycle kept up as a long-term release is not where an expired line goes next, and runner labels, which are not versions in one line, get none. The column is there only when some row has one:
+
+```
+$ eolwhen ../some-neglected-checkout
+-2535d  2020-01-01  python 2.7  → 3.11  .python-version:1
+ -794d  2024-10-07  python 3.8  → 3.11  mise.toml:2
+ +141d  2027-04-30  nodejs 22           .nvmrc:1
+```
+
 `--within` narrows what is ahead. What has already expired is always shown, and the count that was hidden is said on stderr:
 
 ```
@@ -149,7 +158,7 @@ A cycle upstream calls out of support without publishing a day has no row, so it
 jq -e '.ended | length == 0' eol.json
 ```
 
-The same answer as JSON, with one entry per declaration rather than one per cycle, and `cycle` reading `<4.0` where the version predates everything endoflife.date tracks: the table folds them for reading, and a caller reading the document wants each place as its own record. Each entry also carries what its row was worked out from: `version` is the version read from the line, which the cycle no longer shows; `matched` is `name`, `alias`, `package`, `image` or `codename`; `dated` is `cycle` when the day is that cycle's own and `predates` when it was carried over from the oldest cycle tracked; `link` is the product's page. Read `dated` rather than the `<` the cycle name carries — Go writes that character escaped, so a caller looking for it in the document finds `\u003c` or nothing at all. Everything the table needs said in words on stderr is a field here instead: `hidden` is how many findings a `--within` window kept out, `ended` holds the cycles upstream calls out of support without publishing a day, `skipped` holds the files that were recognized and read nothing from, and `moving`, `untracked` and `undated` are filled when `--verbose` asks for the declarations that had no date to place — lines that follow the newest release, software endoflife.date has no policy for, and cycles it has not dated yet.
+The same answer as JSON, with one entry per declaration rather than one per cycle, and `cycle` reading `<4.0` where the version predates everything endoflife.date tracks: the table folds them for reading, and a caller reading the document wants each place as its own record. Each entry also carries what its row was worked out from: `version` is the version read from the line, which the cycle no longer shows; `matched` is `name`, `alias`, `package`, `image` or `codename`; `dated` is `cycle` when the day is that cycle's own and `predates` when it was carried over from the oldest cycle tracked; `link` is the product's page; `upgrade` is the cycle the table's arrow names, and null where the table leaves it blank. Read `dated` rather than the `<` the cycle name carries — Go writes that character escaped, so a caller looking for it in the document finds `\u003c` or nothing at all. Everything the table needs said in words on stderr is a field here instead: `hidden` is how many findings a `--within` window kept out, `ended` holds the cycles upstream calls out of support without publishing a day, `skipped` holds the files that were recognized and read nothing from, and `moving`, `untracked` and `undated` are filled when `--verbose` asks for the declarations that had no date to place — lines that follow the newest release, software endoflife.date has no policy for, and cycles it has not dated yet.
 
 ```
 $ eolwhen --json
@@ -166,7 +175,8 @@ $ eolwhen --json
       "matched": "name",
       "dated": "cycle",
       "link": "https://endoflife.date/python",
-      "source": ".python-version:1"
+      "source": ".python-version:1",
+      "upgrade": "3.11"
     }
   ],
   "unreadable": [
@@ -198,7 +208,7 @@ To cover several directories, loop over them in the shell. `eolwhen` reads one.
 `eolwhen --instructions` prints the paragraph to drop into `CLAUDE.md`, `AGENTS.md`, or whichever file your agent reads:
 
 ```markdown
-To find out whether the runtimes, base images and frameworks a directory declares are still supported, use `eolwhen` instead of reading version files and checking dates by hand: `eolwhen` for the current directory, or `eolwhen DIR` for another one. It reads the version declarations in that one directory, matches them against endoflife.date, and prints one row per release cycle with the days until support ends, 0 on the day it ends and negative after, followed by every place that cycle was declared — a file is named once with its lines behind it, as `Dockerfile:2,22,34`, and `--json` has one entry per declaration instead. Add `--within 90d` to hide what expires further out than that; what has already expired is always shown, and the exit code then answers only for the rows that were printed. Exit 1 means something is already out of support and exit 2 means something will be, so both are answers and neither is a failure; exit 0 means no row was printed, and the single `eolwhen:` line says why — most often that nothing declared has an end-of-life date yet, which is nothing to do; exit 3 is a usage error and exit 4 means endoflife.date could not be read, which is worth one retry. Only rows go to stdout, so awk can read the first three columns; lines it could not read, and anything else the answer needs said in words, are `eolwhen:` lines on stderr; a line that follows the newest release on purpose, such as `ubuntu-latest`, is not one of them and only `--verbose` names it. A recognized file that does not parse is read as nothing at all, whole rather than in part; when there is no row the `eolwhen:` line counts those files, `--verbose` names each one with a short reason and `--json` carries them in `skipped`, so an empty answer always says whether it is a complete one. A row says what to change and not how it was reached, so `--verbose` explains each printed row — the version read from the line, how the name was answered, whether the date is that cycle's own, and the product's endoflife.date page — and `--json` carries the same as the `version`, `matched`, `dated` and `link` fields of each entry; `dated` is `predates` where the declared version is older than every cycle endoflife.date tracks, the date then being the day the oldest one ended rather than a day published for what was declared. Every row is about a version a file declares rather than about what is running: a `go 1.16` in a go.mod is the oldest Go that module promises to work with, and the build may fetch a newer toolchain.
+To find out whether the runtimes, base images and frameworks a directory declares are still supported, use `eolwhen` instead of reading version files and checking dates by hand: `eolwhen` for the current directory, or `eolwhen DIR` for another one. It reads the version declarations in that one directory, matches them against endoflife.date, and prints one row per release cycle with the days until support ends, 0 on the day it ends and negative after, followed by every place that cycle was declared — a file is named once with its lines behind it, as `Dockerfile:2,22,34`, and `--json` has one entry per declaration instead. A row whose support has ended also names, before the places, the oldest newer cycle still supported, as `→ 3.11`, which is the least the line has to move; `--json` carries it as `upgrade`, null where there is none. Add `--within 90d` to hide what expires further out than that; what has already expired is always shown, and the exit code then answers only for the rows that were printed. Exit 1 means something is already out of support and exit 2 means something will be, so both are answers and neither is a failure; exit 0 means no row was printed, and the single `eolwhen:` line says why — most often that nothing declared has an end-of-life date yet, which is nothing to do; exit 3 is a usage error and exit 4 means endoflife.date could not be read, which is worth one retry. Only rows go to stdout, so awk can read the first three columns; lines it could not read, and anything else the answer needs said in words, are `eolwhen:` lines on stderr; a line that follows the newest release on purpose, such as `ubuntu-latest`, is not one of them and only `--verbose` names it. A recognized file that does not parse is read as nothing at all, whole rather than in part; when there is no row the `eolwhen:` line counts those files, `--verbose` names each one with a short reason and `--json` carries them in `skipped`, so an empty answer always says whether it is a complete one. A row says what to change and not how it was reached, so `--verbose` explains each printed row — the version read from the line, how the name was answered, whether the date is that cycle's own, and the product's endoflife.date page — and `--json` carries the same as the `version`, `matched`, `dated` and `link` fields of each entry; `dated` is `predates` where the declared version is older than every cycle endoflife.date tracks, the date then being the day the oldest one ended rather than a day published for what was declared. Every row is about a version a file declares rather than about what is running: a `go 1.16` in a go.mod is the oldest Go that module promises to work with, and the build may fetch a newer toolchain.
 ```
 
 ## Reference
@@ -245,9 +255,11 @@ Options:
 Output:
   One row per release cycle: the days until support ends (0 on the day it
   ends, negative after), the date, the software and its release cycle, and
-  every place it was declared, as Dockerfile:2,22,34. Rows go to stdout;
-  everything else is an `eolwhen:` line on stderr. The exit code answers for
-  the rows that were printed, so --within narrows what it covers too.
+  every place it was declared, as Dockerfile:2,22,34. A row whose support
+  has ended also names, before the places, the oldest newer cycle still
+  supported, as → 3.11. Rows go to stdout; everything else is an
+  `eolwhen:` line on stderr. The exit code answers for the rows that
+  were printed, so --within narrows what it covers too.
 
 Exit codes:
   0  nothing to report, including a directory with no declarations
