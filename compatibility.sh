@@ -13,4 +13,4 @@ trap 'rm -rf "$TMP"' EXIT
 
 GOBIN="$TMP" go install ./...
 "$TMP/eolwhen" --version
-"$TMP/eolwhen" --help | grep -q '^Usage:'
+grep -q '^Usage:' <<<"$("$TMP/eolwhen" --help)"
