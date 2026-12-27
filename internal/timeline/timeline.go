@@ -294,7 +294,7 @@ func sources(fs []Finding) string {
 	lines := map[string][]string{}
 	for _, f := range fs {
 		file := f.Source.File
-		if _, seen := lines[file]; !seen {
+		if !slices.Contains(files, file) {
 			files = append(files, file)
 		}
 		line := strconv.Itoa(f.Source.Line)
