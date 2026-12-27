@@ -514,7 +514,7 @@ func collapse(us []decl.Unreadable) []repeated {
 	var out []repeated
 	at := map[string]int{}
 	for _, u := range us {
-		k := u.Text + "\x00" + u.Reason
+		k := u.Product + "\x00" + u.Text + "\x00" + u.Reason
 		if i, seen := at[k]; seen {
 			out[i].more++
 			continue
