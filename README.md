@@ -277,16 +277,6 @@ Exit codes:
 - The endoflife.date API is beta and says breaking changes can happen, so only the fields this tool needs are read and the rest is ignored.
 - Within a major version, eolwhen preserves the meaning of existing exit codes and the names, types, and meanings of existing JSON fields. New JSON fields may be added.
 
-## Out of scope
-
-- **Libraries.** A manifest is mostly libraries, and a library rarely has an end of life: it is released until it is not, and "old" is not "unsupported" when nobody promised support in the first place. Whether a library has been abandoned is a real question with no date behind it, and it belongs to [uzomuzo](https://github.com/future-architect/uzomuzo) and [xeol](https://github.com/xeol-io/xeol). What is read here is the other half of a manifest — the framework the application sits on, which publishes a support calendar for the same reason a distribution does. The two are told apart by the package names endoflife.date publishes and by nothing else, so the line is drawn by upstream rather than guessed at here.
-- **A POM's parent, and the properties it sets.** A `<version>` written as `${spring.version}` is read where the same file sets that property and left alone where a parent POM does, because following it would mean resolving a POM this directory may not hold. Maven itself is the tool for that.
-- **Lockfiles.** A manifest that pins no single version has its answer in the lockfile beside it, which is not read: `Gemfile.lock` says which Rails was resolved where the `Gemfile` only said `>= 6.0`, and `composer.lock` the same for `^7.4 || ^8.0`. Those lines are set aside rather than guessed at, and `--verbose` names them.
-- **Vulnerabilities.** They carry no date, so they do not belong on a timeline, and `osv-scanner`, `trivy`, and `grype` already read a directory for them. The two answers meet in one place worth saying out loud: once a runtime is past its end of life, the vulnerabilities found from then on are never fixed.
-- **Deprecated GitHub Actions.** `actions/checkout@v2` has no machine-readable source to track, and unlike an expired base image it does not fail quietly — the workflow says so the next time it runs.
-- **Versions inside `.tf` files.** The most valuable layer by far, but the one where the value is usually `var.eks_version` rather than a literal, which only Terraform itself can resolve. Later. A `.terraform-version` is a different thing and is read: it names the Terraform itself, as a literal.
-- **Scanning many directories.** One run reads one directory; a shell loop covers the rest.
-
 ## Credits
 
 End-of-life dates come from [endoflife.date](https://endoflife.date), which is MIT licensed.
