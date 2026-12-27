@@ -56,10 +56,13 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 			ref = expanded
 		}
 		built = true
+		// A stage named after its own image, as in FROM python AS python,
+		// still builds on the image: only the stages above it are known here.
+		builds := stages[strings.ToLower(ref)]
 		if stage != "" {
 			stages[strings.ToLower(stage)] = true
 		}
-		if stages[strings.ToLower(ref)] || image.Skip(ref) {
+		if builds || image.Skip(ref) {
 			continue
 		}
 		src := decl.Source{File: file, Line: in.line}
