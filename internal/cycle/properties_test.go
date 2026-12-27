@@ -67,6 +67,14 @@ var cycleLists = [][]string{
 	{"1.10.1", "1.10.0", "1.9", "1.1"},
 	{"10.0", "9.x", "next", "1.0"},
 	nil,
+	// What real products have, at the depths they number them.
+	{"3.14", "3.13", "3.12", "3.11", "3.10", "3.9", "3.1", "2.7"},
+	{"8.1", "8.0", "7.2", "7.1", "7.0", "6.1", "6.0", "5.2"},
+	{"5.2", "5.1", "5.0", "4.2", "4.1", "4.0"},
+	{"26", "24", "22", "21", "20", "19", "18", "17", "14"},
+	{"1.25", "1.24", "1.21", "1.16", "1.13", "1.12"},
+	{"8.0", "7.4", "7.2", "7.0"},
+	{"macos-15", "ubuntu-24.04", "windows-2025"},
 }
 
 // probes are versions the grid does not produce: nothing, a leading dot,
@@ -75,6 +83,8 @@ var cycleLists = [][]string{
 var probes = []string{
 	"", ".9", ".10", "latest", "9.x", "9.x.1", "next", "bookworm", "macos-15",
 	"14.04", "14.10", "22.04", "18.04.6",
+	"3.9.10", "3.10.2", "3.1.4", "4.0.1", "14.19.0", "22", "16.04", "3", "7", "8",
+	"20", "3.12", "2.5", "windows-2019", "ubuntu-24.04",
 	"2.7", "3.1", "3.2", "3.2.1", "3.10", "4.0", "1.2", "1.2.3", "1.21.5",
 	// A sign, a space or a digit from another script is not a number here,
 	// however a parser of numbers might read it.
@@ -191,7 +201,7 @@ func TestBeforeComparesTheSegmentsBothVersionsHave(t *testing.T) {
 
 // within reads a span the way a requirement means it: from its floor,
 // inclusive, up to its ceiling, exclusive, with each bound padded with zeros
-// and an unset floor reaching down to nothing.
+// and an unset end stopping nothing. A bound that is a word holds nothing.
 func within(v []int, s span.Span) bool {
 	pad := func(x []int, n int) []int {
 		out := slices.Clone(x)
@@ -200,50 +210,99 @@ func within(v []int, s span.Span) bool {
 		}
 		return out
 	}
-	below, _ := numeric(s.Below)
-	n := max(len(v), len(below))
-	if slices.Compare(pad(v, n), pad(below, n)) >= 0 {
-		return false
+	if s.Below != "" {
+		below, ok := numeric(s.Below)
+		n := max(len(v), len(below))
+		if !ok || slices.Compare(pad(v, n), pad(below, n)) >= 0 {
+			return false
+		}
 	}
-	if s.From == "" {
-		return true
+	if s.From != "" {
+		from, ok := numeric(s.From)
+		n := max(len(v), len(from))
+		if !ok || slices.Compare(pad(v, n), pad(from, n)) < 0 {
+			return false
+		}
 	}
-	from, _ := numeric(s.From)
-	n = max(len(v), len(from))
-	return slices.Compare(pad(v, n), pad(from, n)) >= 0
+	return true
+}
+
+// ends are the bounds a manifest's requirements come to for the products
+// above, with one end left open, and with a word where a bound should be.
+var ends = []span.Span{
+	{From: "6.1.0", Below: "6.2"}, {From: "6.1", Below: "7"}, {From: "6.1.7.6", Below: "6.1.7.7"},
+	{From: "17.0.0", Below: "18"}, {From: "4.2", Below: "4.3"}, {From: "6.1.4", Below: "6.2"},
+	{From: "6", Below: "7"}, {From: "5.0.0", Below: "6"}, {From: "0", Below: "99"},
+	{From: "3.0", Below: "3.1"}, {From: "9.0", Below: "10"}, {From: "15", Below: "16"},
+	{Below: "5.3"}, {Below: "6.2"}, {From: "6.1.0"}, {From: "8.1"}, {From: "99"}, {},
+	{From: "latest", Below: "6.2"}, {From: "6.1", Below: "latest"}, {From: "18.9.0", Below: "18.1.0"},
 }
 
 func TestSoleIsTheOneCycleAnAllowedVersionIsUnder(t *testing.T) {
 	bounds := spellAll(grid(2))
+	spans := slices.Clone(ends)
+	for _, from := range append(bounds, "") {
+		for _, below := range bounds {
+			spans = append(spans, span.Span{From: from, Below: below})
+		}
+	}
 	for _, cycles := range cycleLists {
 		// Versions under each cycle are candidates too, so a cycle whose
 		// segments the grid does not reach — 1.21 — has versions to count.
 		candidates := spellAll(grid(4))
+		// So are the floors, a range of one version holding nothing else.
+		for _, s := range ends {
+			candidates = append(candidates, s.From)
+		}
 		for _, c := range cycles {
 			for _, suffix := range []string{"", ".0", ".1", ".9", ".10"} {
 				candidates = append(candidates, c+suffix)
 			}
 		}
-		for _, from := range append(bounds, "") {
-			for _, below := range bounds {
-				s := span.Span{From: from, Below: below}
-				var reached []string
-				for _, c := range cycles {
-					if slices.ContainsFunc(candidates, func(v string) bool {
-						n, ok := numeric(v)
-						return ok && under(v, c) && within(n, s)
-					}) {
-						reached = append(reached, c)
-					}
+		for _, s := range spans {
+			var reached []string
+			for _, c := range cycles {
+				if slices.ContainsFunc(candidates, func(v string) bool {
+					n, ok := numeric(v)
+					return ok && under(v, c) && within(n, s)
+				}) {
+					reached = append(reached, c)
 				}
-				want := ""
-				if len(reached) == 1 {
-					want = reached[0]
-				}
-				got, ok := Sole(s, cycles)
-				if got != want || ok != (want != "") {
-					t.Errorf("Sole(%+v, %v) = %q, %v; want %q (reached %v)", s, cycles, got, ok, want, reached)
-				}
+			}
+			want := ""
+			if len(reached) == 1 {
+				want = reached[0]
+			}
+			got, ok := Sole(s, cycles)
+			if got != want || ok != (want != "") {
+				t.Errorf("Sole(%+v, %v) = %q, %v; want %q (reached %v)", s, cycles, got, ok, want, reached)
+			}
+		}
+	}
+}
+
+func TestSegmentsJoinBackIntoTheVersion(t *testing.T) {
+	for _, v := range versions() {
+		got := segments(v)
+		// Nothing, and a version that starts with a dot, have none.
+		if v == "" || v[0] == '.' {
+			if got != nil {
+				t.Errorf("segments(%q) = %q; want none", v, got)
+			}
+			continue
+		}
+		if strings.Join(got, ".") != v || len(got) != strings.Count(v, ".")+1 {
+			t.Errorf("segments(%q) = %q", v, got)
+		}
+	}
+}
+
+func TestLessComparesTheSegmentsBothHave(t *testing.T) {
+	for _, x := range grid(3) {
+		for _, y := range grid(3) {
+			n := min(len(x), len(y))
+			if got, want := less(x, y), slices.Compare(x[:n], y[:n]) < 0; got != want {
+				t.Errorf("less(%v, %v) = %v; want %v", x, y, got, want)
 			}
 		}
 	}

@@ -4,6 +4,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/span"
+	"github.com/iwamot/eolwhen/internal/spantest"
 )
 
 // release reports whether v is a plain release: numbers between dots, read
@@ -45,6 +49,184 @@ func TestAnExclusionNarrowsNothing(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+var gemOps = []spantest.Op{
+	{Text: "", Means: spantest.Exactly},
+	{Text: "=", Means: spantest.Exactly},
+	{Text: ">=", Means: spantest.AtLeast},
+	{Text: ">", Means: spantest.Above, Edge: true},
+	{Text: "<", Means: spantest.Below},
+	{Text: "<=", Means: spantest.UpTo},
+	{Text: "~>", Means: spantest.Tilde},
+	{Text: "!=", Means: spantest.Except, Edge: true},
+	{Text: "=>"},
+	{Text: "^"},
+}
+
+// gemVersions are what a requirement is written with: every depth, one the
+// others are padded to, and what is not a plain release at all.
+var gemVersions = []string{
+	"6", "7", "8", "6.0", "6.1", "6.5", "6.1.0", "6.0.3", "6.1.7", "6.1.7.6", "10.9",
+	"7.1.0.rc1", "latest", "", "6..1", "6.-1", "99999999999999999999",
+}
+
+// TestAllowsHoldsWhatTheRequirementsAdmit reads every requirement there is
+// to write with those, alone and beside every other, in either spelling of
+// the space after an operator.
+func TestAllowsHoldsWhatTheRequirementsAdmit(t *testing.T) {
+	clauses := spantest.Clauses(gemOps, gemVersions, "")
+	check := func(cs ...spantest.Clause) {
+		for _, space := range []string{"", " "} {
+			var reqs []string
+			for _, c := range cs {
+				reqs = append(reqs, c.Op+space+c.Version)
+			}
+			got, ok := allows(reqs)
+			spantest.Check(t, strings.Join(reqs, ", "), got, ok, cs...)
+		}
+	}
+	check()
+	for _, a := range clauses {
+		check(a)
+		for _, b := range clauses {
+			check(a, b)
+		}
+	}
+}
+
+// TestSplitTakesTheOperatorOffTheFront joins every operator, space and
+// version, and holds that the operator and the version come back.
+func TestSplitTakesTheOperatorOffTheFront(t *testing.T) {
+	for _, op := range []string{"", "=", "!=", ">", ">=", "<", "<=", "~>"} {
+		for _, v := range []string{"6.1.0", "7", "7.1.0.rc1", "latest", ""} {
+			for _, space := range []string{"", " ", "  "} {
+				for _, around := range []string{"", " "} {
+					req := around + op + space + v + around
+					if gotOp, gotV := split(req); gotOp != op || gotV != v {
+						t.Errorf("split(%q) = %q, %q; want %q, %q", req, gotOp, gotV, op, v)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestRequirementsStopAtWhatIsNotOne writes up to three quoted strings, and
+// after them each of the things a gem line may carry.
+func TestRequirementsStopAtWhatIsNotOne(t *testing.T) {
+	reqs := []string{"~> 6.1.0", ">= 6.0", "", "x"}
+	lists := [][]string{nil}
+	for _, a := range reqs {
+		lists = append(lists, []string{a})
+		for _, b := range reqs {
+			lists = append(lists, []string{a, b}, []string{b, a, b})
+		}
+	}
+	for _, list := range lists {
+		for _, q := range []string{`"`, "'"} {
+			for _, sep := range []string{",", ", ", ",  "} {
+				for _, tail := range []string{"", ", require: false", ", github: \"rails/rails\"", " # the framework", ", :git => 'x', '~> 1.0'", " \"1.0\""} {
+					rest := ""
+					for _, req := range list {
+						rest += sep + q + req + q
+					}
+					if got := requirements(rest + tail); !slices.Equal(got, list) {
+						t.Errorf("requirements(%q) = %q; want %q", rest+tail, got, list)
+					}
+				}
+			}
+		}
+	}
+}
+
+// line is one line of a Gemfile, and the declaration or the set-aside line
+// it comes to.
+type line struct {
+	text string
+	d    *decl.Decl
+	u    *decl.Unreadable
+}
+
+// linesOf are gem lines in each spelling of one, and lines that are not one.
+func linesOf() []line {
+	var out []line
+	for _, before := range []string{"gem \"", "  gem \"", "\tgem  \""} {
+		for _, gem := range []string{"rails", "sidekiq"} {
+			for _, r := range []struct {
+				written, text, from, below string
+			}{
+				{", \"~> 6.1.0\"", "~> 6.1.0", "6.1.0", "6.2"},
+				{", \"6.1.7.6\", require: false", "6.1.7.6", "6.1.7.6", "6.1.7.7"},
+				{", \">= 6.0\", \"< 7\" # the framework", ">= 6.0, < 7", "6.0", "7"},
+				{"", "", "", ""}, {", \">= 6.0\"", ">= 6.0", "", ""}, {", github: \"x/y\"", "", "", ""},
+			} {
+				l := line{text: before + gem + "\"" + r.written}
+				if r.below != "" {
+					l.d = &decl.Decl{Ecosystem: "gem", Product: gem, Version: r.text, Allows: span.Span{From: r.from, Below: r.below}}
+				} else {
+					l.u = &decl.Unreadable{Ecosystem: "gem", Product: gem, Text: r.text,
+						Reason: "names no single version here, so the lockfile decides which one", Moving: true}
+				}
+				out = append(out, l, line{text: "# " + l.text}, line{text: "  #" + l.text})
+			}
+		}
+	}
+	for _, text := range []string{
+		"", "source \"https://rubygems.org\"", "ruby \"3.1.4\"", "gemspec", "gem name, \"~> 6.1.0\"",
+		"group :production do", "end", "gems \"rails\", \"~> 6.1.0\"", "gem", "gem \"\", \"1.0\"",
+	} {
+		out = append(out, line{text: text})
+	}
+	return out
+}
+
+// TestExtractReadsEveryGemLine writes every line above every other, and
+// holds that each is read as it would be alone, and sent to its own line.
+func TestExtractReadsEveryGemLine(t *testing.T) {
+	for _, a := range linesOf() {
+		for _, b := range linesOf() {
+			var wantDs []decl.Decl
+			var wantUs []decl.Unreadable
+			for i, l := range []line{a, {}, b} {
+				src := decl.Source{File: "app/Gemfile", Line: i + 1}
+				if l.d != nil {
+					d := *l.d
+					d.Source = src
+					wantDs = append(wantDs, d)
+				}
+				if l.u != nil {
+					u := *l.u
+					u.Source = src
+					wantUs = append(wantUs, u)
+				}
+			}
+			body := a.text + "\n\n" + b.text
+			ds, us := Extract("app/Gemfile", []byte(body))
+			if !slices.Equal(ds, wantDs) || !slices.Equal(us, wantUs) {
+				t.Errorf("Extract(%q) = %+v, %+v; want %+v, %+v", body, ds, us, wantDs, wantUs)
+			}
+		}
+	}
+}
+
+// TestMatchesTheTwoNamesAlone holds that no change to either name is a
+// match.
+func TestMatchesTheTwoNamesAlone(t *testing.T) {
+	others := []string{"", "Gemfile.lock", "gemfile", "rails.gemspec", "Gems.rb"}
+	for _, name := range []string{"Gemfile", "gems.rb"} {
+		if !Matches(name) {
+			t.Errorf("Matches(%q) = false", name)
+		}
+		for i := range len(name) {
+			others = append(others, name[:i], name[i+1:], name+name[i:])
+		}
+	}
+	for _, other := range others {
+		if Matches(other) {
+			t.Errorf("Matches(%q) = true", other)
 		}
 	}
 }

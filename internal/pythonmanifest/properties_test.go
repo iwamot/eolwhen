@@ -1,10 +1,14 @@
 package pythonmanifest
 
 import (
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	pep440 "github.com/aquasecurity/go-pep440-version"
+
+	"github.com/iwamot/eolwhen/internal/spantest"
 )
 
 // The properties below hold allows to a PEP 440 implementation that shares
@@ -81,6 +85,117 @@ func TestAllowsHoldsEveryVersionPEP440Admits(t *testing.T) {
 		for _, v := range vs {
 			if oracle.Check(v) && (v.LessThan(from) || !v.LessThan(below)) {
 				t.Errorf("allows(%q) = %q..%q leaves out %s, which PEP 440 admits", spec, s.From, s.Below, v)
+			}
+		}
+	}
+}
+
+// compatible is `~=`, which PEP 440 gives at least two segments.
+func compatible(bound []int) spantest.Admits {
+	if len(bound) < 2 {
+		return nil
+	}
+	return spantest.Tilde(bound)
+}
+
+var pep440Ops = []spantest.Op{
+	{Text: "==", Means: spantest.Exactly, Wild: true},
+	{Text: "!=", Means: spantest.Except, Edge: true},
+	{Text: ">=", Means: spantest.AtLeast},
+	{Text: ">", Means: spantest.Above, Edge: true},
+	{Text: "<=", Means: spantest.UpTo},
+	{Text: "<", Means: spantest.Below},
+	{Text: "~=", Means: compatible},
+	{Text: "==="},
+	{Text: ""},
+}
+
+// TestAllowsHoldsNothingPEP440DoesNotAdmit is the other side of the property
+// above: which specifiers are read at all, and that the range read from one
+// is no wider than it.
+func TestAllowsHoldsNothingPEP440DoesNotAdmit(t *testing.T) {
+	versions := append([]string{"5", "3.9", "4.2.1", "0.3.0", "x.*", "1.26.0"}, clauseVersions...)
+	// PEP 440 allows the space the oracle above is given in one version.
+	versions = slices.DeleteFunc(versions, func(v string) bool { return strings.HasPrefix(v, " ") })
+	clauses := spantest.Clauses(pep440Ops, versions, "v", "*")
+	check := func(cs ...spantest.Clause) {
+		for _, space := range []string{"", " "} {
+			for _, sep := range []string{",", ", "} {
+				var written []string
+				for _, c := range cs {
+					written = append(written, c.Op+space+c.Version)
+				}
+				specifier := strings.Join(written, sep)
+				got, ok := allows(specifier)
+				spantest.Check(t, specifier, got, ok, cs...)
+			}
+		}
+	}
+	check()
+	for _, a := range clauses {
+		check(a)
+		for _, b := range clauses {
+			check(a, b)
+		}
+	}
+}
+
+var poetryOps = []spantest.Op{
+	{Text: "", Means: spantest.Exactly, Wild: true},
+	{Text: "==", Means: spantest.Exactly},
+	{Text: "!=", Means: spantest.Except, Edge: true},
+	{Text: ">=", Means: spantest.AtLeast},
+	{Text: ">", Means: spantest.Above, Edge: true},
+	{Text: "<=", Means: spantest.UpTo},
+	{Text: "<", Means: spantest.Below},
+	{Text: "^", Means: spantest.Caret},
+	{Text: "~", Means: spantest.NpmTilde},
+}
+
+var poetryVersions = []string{
+	"1", "3", "4", "5", "4.2", "3.9", "1.14", "2.28", "4.2.0", "4.2.1", "4.2.9", "0.3.0", "0.0.3", "1.14.0", "1.26.0",
+	"4.1.*", "1.*", "*", "x.*", "x", "", "+4.2", "4.2.0b1", "latest", "1.0@beta",
+}
+
+// TestPoetryAllowsHoldsWhatTheConstraintAdmits reads every constraint there
+// is to write with those, alone and beside every other.
+func TestPoetryAllowsHoldsWhatTheConstraintAdmits(t *testing.T) {
+	clauses := spantest.Clauses(poetryOps, poetryVersions, "", "*")
+	check := func(cs ...spantest.Clause) {
+		for _, sep := range []string{",", ", "} {
+			var written []string
+			for _, c := range cs {
+				// A clause with nothing in it is not a clause: what is
+				// left is the other one.
+				if c.Op+c.Version == "" {
+					return
+				}
+				written = append(written, c.Op+c.Version)
+			}
+			constraint := strings.Join(written, sep)
+			got, ok := poetryAllows(constraint)
+			spantest.Check(t, constraint, got, ok, cs...)
+		}
+	}
+	check()
+	for _, a := range clauses {
+		check(a)
+		for _, b := range clauses {
+			check(a, b)
+		}
+	}
+}
+
+// TestPoetryAllowsReadsNoUnion holds that a constraint closed on its own is
+// not read as one side of a union.
+func TestPoetryAllowsReadsNoUnion(t *testing.T) {
+	closed := []string{"^1.0", "~1.14", "4.1.*", "4.2.0", ">=2.28,<3"}
+	for _, a := range closed {
+		for _, b := range append(closed, ">=1.0", "<2.0") {
+			for _, join := range []string{" || ", "||"} {
+				if got, ok := poetryAllows(a + join + b); ok {
+					t.Errorf("poetryAllows(%q) = %+v; want nothing", a+join+b, got)
+				}
 			}
 		}
 	}
