@@ -10,7 +10,10 @@
 // ghcr.io/acme/python is still not Python.
 package image
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // hubHosts are the registry hosts that serve Docker Hub. A name written
 // under one of them follows Docker Hub's own rule that a name with no
@@ -152,16 +155,25 @@ func word(s string) bool {
 // split breaks a reference into its name, tag, and digest. The tag is cut at
 // the last colon that comes after the last slash, so a registry written with
 // a port keeps it.
+//
+// What stands inside a ${...} is the variable's own: the colon of
+// python:${VERSION:-3.12} before its default is not where the tag starts.
 func split(ref string) (name, tag, digest string) {
+	marks := variable.ReplaceAllStringFunc(ref, func(v string) string {
+		return strings.Repeat("$", len(v))
+	})
 	name = ref
-	if i := strings.Index(name, "@"); i >= 0 {
-		name, digest = name[:i], name[i+1:]
+	if i := strings.Index(marks, "@"); i >= 0 {
+		name, digest, marks = ref[:i], ref[i+1:], marks[:i]
 	}
-	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+	if i := strings.LastIndex(marks, ":"); i > strings.LastIndex(marks, "/") {
 		name, tag = name[:i], name[i+1:]
 	}
 	return name, tag, digest
 }
+
+// variable is a variable written with braces, with whatever they hold.
+var variable = regexp.MustCompile(`\$\{[^}]*\}`)
 
 // officialName reads an image name: the software it names when it is a
 // Docker official image, and otherwise the name itself, with Docker Hub's
