@@ -2,6 +2,7 @@ package pythonmanifest
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -184,6 +185,8 @@ func poetryAllows(constraint string) (span.Span, bool) {
 	if strings.Contains(constraint, "||") || strings.Contains(constraint, "@") {
 		return span.Span{}, false
 	}
+	// Space may stand between an operator and its version.
+	constraint = spacedOperator.ReplaceAllString(constraint, "$1")
 	// A comma separates one clause from the next, and every one of them has
 	// to hold at once.
 	fields := strings.FieldsFunc(constraint, func(r rune) bool { return r == ',' || r == ' ' })
@@ -242,6 +245,9 @@ func poetryAllows(constraint string) (span.Span, bool) {
 	}
 	return s, true
 }
+
+// spacedOperator is an operator with space after it.
+var spacedOperator = regexp.MustCompile(`([=!<>^~])\s+`)
 
 // poetrySplit reads one clause as its operator and its version. A clause
 // with no operator is a version on its own, which Poetry reads as that one
