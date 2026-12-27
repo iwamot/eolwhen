@@ -249,7 +249,17 @@ func lists(doc tables) [][]string {
 // own, so the second search starts past the first answer. Two requirements
 // may equally share a line, an array being allowed to sit on one, so the
 // search is kept per requirement rather than per line.
+//
+// A requirement is looked for in its quotes first: one may be the start of
+// another, as ansible is of ansible-lint. One the file writes with an escape
+// is not found that way, and is looked for as it reads.
 func lineOf(lines []string, text string, from map[string]int) int {
+	for i := from[text]; i < len(lines); i++ {
+		if strings.Contains(lines[i], `"`+text+`"`) || strings.Contains(lines[i], "'"+text+"'") {
+			from[text] = i + 1
+			return i + 1
+		}
+	}
 	for i := from[text]; i < len(lines); i++ {
 		if strings.Contains(lines[i], text) {
 			from[text] = i + 1
