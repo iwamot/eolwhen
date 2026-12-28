@@ -70,81 +70,98 @@ type Result struct {
 // gather it. With no declarations and no unreadable line that names a
 // product, the catalog is never consulted, so it may be nil.
 func All(c *catalog.Catalog, ds []decl.Decl, us []decl.Unreadable) Result {
-	var r Result
+	var parts []Result
 	for _, u := range us {
-		if u.Product != "" && !tracked(c, u.Ecosystem, u.Product) {
-			r.Untracked = append(r.Untracked, decl.Decl{
-				Ecosystem: u.Ecosystem,
-				Product:   u.Product,
-				Version:   u.Text,
-				Source:    u.Source,
-			})
-			continue
-		}
-		r.add(u)
+		parts = append(parts, unread(c, u))
 	}
 	for _, d := range ds {
-		if d.Product == "" {
-			r.codename(c, d)
-			continue
-		}
-		p, matched, ok := product(c, d.Ecosystem, d.Product)
-		if !ok {
-			r.Untracked = append(r.Untracked, d)
-			continue
-		}
-		name, ok := reach(p, d)
-		if !ok {
-			if cycle, release, older := predating(p, d); older {
-				r.place(found{p, cycle, d, matched, timeline.DatedByPredating}, release)
-				continue
-			}
-			reason, moving := unmatched(p, d)
-			r.add(decl.Unreadable{
-				Source:    d.Source,
-				Ecosystem: d.Ecosystem,
-				Product:   p.Name,
-				Text:      d.Version,
-				Reason:    reason,
-				Moving:    moving,
-			})
-			continue
-		}
-		r.place(found{p, name, d, matched, timeline.DatedByCycle}, p.Release(name))
+		parts = append(parts, declared(c, d))
 	}
-	r.order()
+	return inOrder(join(parts...))
+}
+
+// join puts what became of several lines together, in the order given.
+func join(parts ...Result) Result {
+	var r Result
+	for _, p := range parts {
+		r.Findings = append(r.Findings, p.Findings...)
+		r.Unreadable = append(r.Unreadable, p.Unreadable...)
+		r.Moving = append(r.Moving, p.Moving...)
+		r.Untracked = append(r.Untracked, p.Untracked...)
+		r.Undated = append(r.Undated, p.Undated...)
+		r.Ended = append(r.Ended, p.Ended...)
+	}
 	return r
 }
 
-// add files a line that reached no cycle: as one to go and look at, or, when
-// it was following the newest release on purpose, as one with no date to
-// place and nothing to do about it.
-func (r *Result) add(u decl.Unreadable) {
-	if u.Moving {
-		r.Moving = append(r.Moving, u)
-		return
+// unread is what becomes of a line an extractor could not read.
+func unread(c *catalog.Catalog, u decl.Unreadable) Result {
+	if u.Product != "" && !tracked(c, u.Ecosystem, u.Product) {
+		return Result{Untracked: []decl.Decl{{
+			Ecosystem: u.Ecosystem,
+			Product:   u.Product,
+			Version:   u.Text,
+			Source:    u.Source,
+		}}}
 	}
-	r.Unreadable = append(r.Unreadable, u)
+	return unplaced(u)
 }
 
-// order puts the lines with no row on them in the order they sit in the
-// directory. They are gathered in two passes — what an extractor could not
-// read, and then what resolution had an opinion about — so a Gemfile's line
-// 4 would otherwise be printed before its line 3. A reader following
-// --verbose down a file should not have to jump back. Findings are ordered
-// by their date instead, which the timeline does.
-func (r *Result) order() {
-	bySource(r.Unreadable, func(u decl.Unreadable) decl.Source { return u.Source })
-	bySource(r.Moving, func(u decl.Unreadable) decl.Source { return u.Source })
-	bySource(r.Untracked, func(d decl.Decl) decl.Source { return d.Source })
-	bySource(r.Undated, func(u timeline.Undated) decl.Source { return u.Source })
-	bySource(r.Ended, func(u timeline.Undated) decl.Source { return u.Source })
+// declared is what becomes of a declaration.
+func declared(c *catalog.Catalog, d decl.Decl) Result {
+	if d.Product == "" {
+		return codename(c, d)
+	}
+	p, matched, ok := product(c, d.Ecosystem, d.Product)
+	if !ok {
+		return Result{Untracked: []decl.Decl{d}}
+	}
+	if name, ok := reach(p, d); ok {
+		return placed(found{p, name, d, matched, timeline.DatedByCycle}, p.Release(name))
+	}
+	if cycle, release, older := predating(p, d); older {
+		return placed(found{p, cycle, d, matched, timeline.DatedByPredating}, release)
+	}
+	reason, moving := unmatched(p, d)
+	return unplaced(decl.Unreadable{
+		Source:    d.Source,
+		Ecosystem: d.Ecosystem,
+		Product:   p.Name,
+		Text:      d.Version,
+		Reason:    reason,
+		Moving:    moving,
+	})
 }
 
-// bySource orders a list of set-aside lines by where each one was found.
+// unplaced is a line that reached no cycle: one to go and look at, or, when
+// it was following the newest release on purpose, one with no date to place
+// and nothing to do about it.
+func unplaced(u decl.Unreadable) Result {
+	if u.Moving {
+		return Result{Moving: []decl.Unreadable{u}}
+	}
+	return Result{Unreadable: []decl.Unreadable{u}}
+}
+
+// inOrder is the result with the lines that have no row on them in the order
+// they sit in the directory. They are gathered in two passes — what an
+// extractor could not read, and then what resolution had an opinion about —
+// so a Gemfile's line 4 would otherwise be printed before its line 3. A
+// reader following --verbose down a file should not have to jump back.
+// Findings are ordered by their date instead, which the timeline does.
+func inOrder(r Result) Result {
+	r.Unreadable = bySource(r.Unreadable, func(u decl.Unreadable) decl.Source { return u.Source })
+	r.Moving = bySource(r.Moving, func(u decl.Unreadable) decl.Source { return u.Source })
+	r.Untracked = bySource(r.Untracked, func(d decl.Decl) decl.Source { return d.Source })
+	r.Undated = bySource(r.Undated, func(u timeline.Undated) decl.Source { return u.Source })
+	r.Ended = bySource(r.Ended, func(u timeline.Undated) decl.Source { return u.Source })
+	return r
+}
+
+// bySource is a list of set-aside lines ordered by where each one was found.
 // Each kind keeps that in a field of its own, so the caller says which.
-func bySource[T any](xs []T, at func(T) decl.Source) {
-	slices.SortStableFunc(xs, func(a, b T) int { return at(a).Compare(at(b)) })
+func bySource[T any](xs []T, at func(T) decl.Source) []T {
+	return slices.SortedStableFunc(slices.Values(xs), func(a, b T) int { return at(a).Compare(at(b)) })
 }
 
 func tracked(c *catalog.Catalog, ecosystem, name string) bool {
@@ -229,16 +246,16 @@ func predating(p catalog.Product, d decl.Decl) (string, catalog.Release, bool) {
 // wrong, so there is nothing to account for and nothing to report: the tag
 // segments an image carries are not all versions, and only the catalog can
 // say which of them are.
-func (r *Result) codename(c *catalog.Catalog, d decl.Decl) {
+func codename(c *catalog.Catalog, d decl.Decl) Result {
 	p, release, ok := c.ByCodename(d.Version)
 	if !ok {
-		return
+		return Result{}
 	}
-	r.place(found{p, release.Name, d, timeline.ByCodename, timeline.DatedByCycle}, release)
+	return placed(found{p, release.Name, d, timeline.ByCodename, timeline.DatedByCycle}, release)
 }
 
 // found is a declaration that reached a release cycle, with what it took to
-// get there. It is what lets place say why a row is there as well as that it
+// get there. It is what lets placed say why a row is there as well as that it
 // is: the same day, reached through a purl or through an ordering of cycles,
 // is not the same claim.
 type found struct {
@@ -249,8 +266,8 @@ type found struct {
 	dated   string
 }
 
-// place files a declaration that reached a cycle: as a finding when the
-// cycle has an end date, and, when it has none, by what upstream says about
+// placed is a declaration that reached a cycle: a finding when the cycle
+// has an end date, and, when it has none, what upstream says about
 // the cycle instead.
 //
 // A cycle with no date is not one situation but two. Upstream may have said
@@ -258,18 +275,16 @@ type found struct {
 // said support is over and published no day for it. Both leave nothing to
 // put on a timeline and they are opposite in what they ask of the reader, so
 // the date alone cannot decide which was meant.
-func (r *Result) place(f found, release catalog.Release) {
+func placed(f found, release catalog.Release) Result {
 	eol, ok := release.EOL()
 	if !ok {
 		reached := timeline.Undated{Product: f.product.Name, Cycle: f.cycle, Source: f.from.Source}
 		if release.IsEOL {
-			r.Ended = append(r.Ended, reached)
-			return
+			return Result{Ended: []timeline.Undated{reached}}
 		}
-		r.Undated = append(r.Undated, reached)
-		return
+		return Result{Undated: []timeline.Undated{reached}}
 	}
-	r.Findings = append(r.Findings, timeline.Finding{
+	return Result{Findings: []timeline.Finding{{
 		Product: f.product.Name,
 		Cycle:   f.cycle,
 		Version: f.from.Version,
@@ -279,7 +294,7 @@ func (r *Result) place(f found, release catalog.Release) {
 		EOL:     eol,
 		Source:  f.from.Source,
 		Later:   later(f.product, timeline.OldestCycle(f.cycle)),
-	})
+	}}}
 }
 
 // later lists the cycles of a product newer than the one a declaration fell

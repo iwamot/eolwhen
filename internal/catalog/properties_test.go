@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"regexp"
@@ -342,6 +343,34 @@ func TestDecodeRefusesWhatIsNoCatalog(t *testing.T) {
 	for _, empty := range []string{`{}`, `{"result":[]}`, `{"result":null}`, `null`, `{"products":[{"name":"python"}]}`} {
 		if c, err := Decode([]byte(empty)); c != nil || err == nil || !strings.HasSuffix(err.Error(), "came back with no products") {
 			t.Errorf("Decode(%q) = %v, %v", empty, c, err)
+		}
+	}
+}
+
+// TestAnsweredReadsOnlyAnOK gives every status a body that is a catalog and
+// one that is not. Only an OK is read, and the rest say whose turn it is.
+func TestAnsweredReadsOnlyAnOK(t *testing.T) {
+	const whole = `{"result":[{"name":"python"}]}`
+	for status := 100; status < 600; status++ {
+		for _, body := range []string{whole, "", "<html>"} {
+			c, err := answered(status, []byte(body))
+			if status == 200 && body == whole {
+				if err != nil || c.Len() != 1 {
+					t.Errorf("answered(%d, %q) = %v, %v", status, body, c, err)
+				}
+				continue
+			}
+			if c != nil || err == nil {
+				t.Errorf("answered(%d, %q) = %v, %v; want an error", status, body, c, err)
+				continue
+			}
+			said := err.Error()
+			if status != 200 && !strings.Contains(said, fmt.Sprintf("HTTP %d;", status)) {
+				t.Errorf("answered(%d) = %q; want the status in it", status, said)
+			}
+			if strings.Contains(said, "retry later") != (status >= 500) || strings.Contains(said, "retry once") != (status < 500 && status != 200) {
+				t.Errorf("answered(%d) = %q", status, said)
+			}
 		}
 	}
 }

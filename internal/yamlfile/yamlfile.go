@@ -62,38 +62,41 @@ func Parse(data []byte) (f *File, skipped string) {
 		if src.Body == nil {
 			continue
 		}
-		doc := document{body: src.Body, anchors: map[string][]anchor{}}
-		collectAnchors(src.Body, doc.anchors)
-		// In order, so that the last definition before an alias is the last
-		// one anchorFor looks at.
-		for _, defs := range doc.anchors {
-			slices.SortFunc(defs, func(a, b anchor) int { return a.at - b.at })
-		}
-		f.docs = append(f.docs, doc)
+		f.docs = append(f.docs, document{body: src.Body, anchors: anchorsIn(src.Body)})
 	}
 	return f, ""
 }
 
-// collectAnchors records every anchor in the tree, with where it was
-// written. An anchor is recorded wherever it sits, including under a key
-// that says nothing about what it holds, so that the place it is referred
-// from is what gives it meaning.
-func collectAnchors(n ast.Node, into map[string][]anchor) {
-	switch n := n.(type) {
-	case *ast.AnchorNode:
-		if name := n.Name.GetToken().Value; name != "" {
-			into[name] = append(into[name], anchor{at: n.GetToken().Position.Offset, node: n.Value})
-		}
-		collectAnchors(n.Value, into)
-	case *ast.MappingNode:
-		for _, v := range n.Values {
-			collectAnchors(v.Value, into)
-		}
-	case *ast.SequenceNode:
-		for _, item := range n.Values {
-			collectAnchors(item, into)
+// anchorsIn is every anchor in the tree, with where it was written, the
+// definitions of one name in the order they were written: the last one
+// before an alias is the one anchorFor is after. An anchor counts wherever
+// it sits, including under a key that says nothing about what it holds, so
+// that the place it is referred from is what gives it meaning.
+func anchorsIn(body ast.Node) map[string][]anchor {
+	out := map[string][]anchor{}
+	var read func(n ast.Node)
+	read = func(n ast.Node) {
+		switch n := n.(type) {
+		case *ast.AnchorNode:
+			if name := n.Name.GetToken().Value; name != "" {
+				out[name] = append(out[name], anchor{at: n.GetToken().Position.Offset, node: n.Value})
+			}
+			read(n.Value)
+		case *ast.MappingNode:
+			for _, v := range n.Values {
+				read(v.Value)
+			}
+		case *ast.SequenceNode:
+			for _, item := range n.Values {
+				read(item)
+			}
 		}
 	}
+	read(body)
+	for _, defs := range out {
+		slices.SortFunc(defs, func(a, b anchor) int { return a.at - b.at })
+	}
+	return out
 }
 
 // Entry is one key and value of a mapping.
@@ -269,38 +272,6 @@ func (d *document) mergeSources(n ast.Node, open map[ast.Node]bool) []Entry {
 	}
 	entries, _ := d.mapping(n, open)
 	return entries
-}
-
-// Walk hands every mapping in the tree to fn, as a list of entries.
-func (f *File) Walk(fn func([]Entry)) {
-	for i := range f.docs {
-		doc := &f.docs[i]
-		doc.walk(doc.body, fn, map[ast.Node]bool{})
-	}
-}
-
-// walk descends the tree, keeping the nodes it is currently inside so that
-// an alias pointing back at one of them ends the descent instead of
-// repeating it forever.
-func (d *document) walk(n ast.Node, fn func([]Entry), open map[ast.Node]bool) {
-	resolved := d.resolve(n)
-	if open[resolved] {
-		return
-	}
-	open[resolved] = true
-	defer delete(open, resolved)
-	switch node := resolved.(type) {
-	case *ast.MappingNode:
-		entries, _ := d.mapping(node, map[ast.Node]bool{})
-		fn(entries)
-		for _, v := range node.Values {
-			d.walk(v.Value, fn, open)
-		}
-	case *ast.SequenceNode:
-		for _, item := range node.Values {
-			d.walk(item, fn, open)
-		}
-	}
 }
 
 func key(v *ast.MappingValueNode) string {

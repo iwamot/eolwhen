@@ -476,3 +476,29 @@ func TestParseSetsAsideOnlyWhatIsNotYAML(t *testing.T) {
 		}
 	}
 }
+
+// TestAnchorsInAreAllOfTheTree writes every three lines under one another and
+// one inside the other, and holds that the anchors are the ones the parser's
+// own walk of the tree meets, each name's in the order they are written.
+func TestAnchorsInAreAllOfTheTree(t *testing.T) {
+	for _, a := range parts {
+		for _, b := range parts {
+			for _, c := range parts {
+				lines := fmt.Sprintf(a.text, "k0") + fmt.Sprintf(b.text, "k1") + fmt.Sprintf(c.text, "k2")
+				indented := "  " + strings.ReplaceAll(strings.TrimSuffix(lines, "\n"), "\n", "\n  ") + "\n"
+				for _, text := range []string{lines, "top: &top\n" + indented, "list:\n- one\n-\n" + indented} {
+					d := read(t, text)
+					got := anchorsIn(d.body)
+					if !maps.EqualFunc(got, d.anchors, slices.Equal) {
+						t.Errorf("anchorsIn(%q) = %v; want %v", text, got, d.anchors)
+					}
+					for name, defs := range got {
+						if !slices.IsSortedFunc(defs, func(a, b anchor) int { return a.at - b.at }) {
+							t.Errorf("%q of %q is out of order", name, text)
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -400,17 +400,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if len(ds) == 0 && len(us) == 0 {
-		// Nothing was declared, which is an answer of its own. The files
-		// that were read nothing from are what says whether it is the whole
-		// of one, so they are said here as they are said anywhere else.
-		fmt.Fprintf(stderr, "eolwhen: no version declarations in %s\n", a.dir)
-		for _, n := range unreadNotes(sk, a.verbose) {
-			fmt.Fprintln(stderr, "eolwhen:", n)
-		}
-		if a.asJSON {
-			fmt.Fprint(stdout, timeline.JSON(timeline.Report{Directory: a.dir, Skipped: sk}, time.Now()))
-		}
-		return exitNone
+		return write(nothingDeclared(a, sk, time.Now()), stdout, stderr)
 	}
 	// The catalog is read only when the answer needs it. A directory that
 	// declares nothing, or one whose every line was unreadable before any
@@ -425,7 +415,43 @@ func run(argv []string, stdout, stderr io.Writer) int {
 			return exitCatalog
 		}
 	}
-	return report(a, c, ds, us, sk, time.Now(), stdout, stderr)
+	return write(answer(a, c, ds, us, sk, time.Now()), stdout, stderr)
+}
+
+// output is what a run says, and the exit code it says it with.
+type output struct {
+	stdout string
+	stderr string
+	code   int
+}
+
+func write(o output, stdout, stderr io.Writer) int {
+	fmt.Fprint(stderr, o.stderr)
+	fmt.Fprint(stdout, o.stdout)
+	return o.code
+}
+
+// said is notes as stderr carries them, each on a line that starts with the
+// program's name.
+func said(notes []string) string {
+	var b strings.Builder
+	for _, n := range notes {
+		fmt.Fprintln(&b, "eolwhen:", n)
+	}
+	return b.String()
+}
+
+// nothingDeclared is the answer for a directory nothing was declared in,
+// which is an answer of its own. The files that were read nothing from are
+// what says whether it is the whole of one, so they are said here as they
+// are said anywhere else.
+func nothingDeclared(a cliArgs, sk []decl.Skipped, now time.Time) output {
+	notes := append([]string{"no version declarations in " + a.dir}, unreadNotes(sk, a.verbose)...)
+	o := output{stderr: said(notes), code: exitNone}
+	if a.asJSON {
+		o.stdout = timeline.JSON(timeline.Report{Directory: a.dir, Skipped: sk}, now)
+	}
+	return o
 }
 
 // needsCatalog reports whether anything read has to be looked up: a
@@ -443,14 +469,13 @@ func needsCatalog(ds []decl.Decl, us []decl.Unreadable) bool {
 	return false
 }
 
-// report turns what was read into the answer and writes it out. Everything
-// that decides what the run says lives here, with the catalog handed in, so
-// the whole path from a declaration to a row and an exit code is exercised
-// without a request. The catalog may be nil when needsCatalog said nothing
-// has to be looked up.
-func report(a cliArgs, c *catalog.Catalog, ds []decl.Decl, us []decl.Unreadable, sk []decl.Skipped, now time.Time, stdout, stderr io.Writer) int {
+// answer turns what was read into what the run says. Everything that decides
+// it lives here, with the catalog handed in, so the whole path from a
+// declaration to a row and an exit code is exercised without a request. The
+// catalog may be nil when needsCatalog said nothing has to be looked up.
+func answer(a cliArgs, c *catalog.Catalog, ds []decl.Decl, us []decl.Unreadable, sk []decl.Skipped, now time.Time) output {
 	r := resolve.All(c, ds, us)
-	timeline.Sort(r.Findings)
+	r.Findings = timeline.Sorted(r.Findings)
 	shown := r.Findings
 	if a.withinSet {
 		shown = timeline.Within(r.Findings, now, a.within)
@@ -471,14 +496,13 @@ func report(a cliArgs, c *catalog.Catalog, ds []decl.Decl, us []decl.Unreadable,
 		if a.verbose {
 			doc.Moving, doc.Untracked, doc.Undated = r.Moving, r.Untracked, r.Undated
 		}
-		fmt.Fprint(stdout, timeline.JSON(doc, now))
-		return exitCode(shown, now)
+		return output{stdout: timeline.JSON(doc, now), code: exitCode(shown, now)}
 	}
-	for _, n := range notes(a.dir, r, shown, sk, a) {
-		fmt.Fprintln(stderr, "eolwhen:", n)
+	return output{
+		stdout: timeline.Table(shown, now),
+		stderr: said(notes(a.dir, r, shown, sk, a)),
+		code:   exitCode(shown, now),
 	}
-	fmt.Fprint(stdout, timeline.Table(shown, now))
-	return exitCode(shown, now)
 }
 
 // repeated is one unreadable line together with how many further places said

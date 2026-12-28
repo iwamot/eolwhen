@@ -1,6 +1,7 @@
 package dockerfile
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -444,5 +445,49 @@ func TestMatchesTheNameAndWhatIsAroundIt(t *testing.T) {
 				t.Errorf("Matches(%q) = %v; want %v", name, got, want)
 			}
 		}
+	}
+}
+
+// TestWithArgsAddsWhatAnInstructionDeclares writes every two declarations in
+// one ARG and in one each, over an argument that is there already.
+func TestWithArgsAddsWhatAnInstructionDeclares(t *testing.T) {
+	outer := map[string]string{"BASE": "python", "TAG": "3.9"}
+	declarations := []struct {
+		text, name string
+		value      func(args map[string]string) string
+	}{
+		{"BARE", "BARE", func(map[string]string) string { return "" }},
+		{"TAG=3.12", "TAG", func(map[string]string) string { return "3.12" }},
+		{`Q="a"`, "Q", func(map[string]string) string { return "a" }},
+		{"FULL=$BASE:${TAG}", "FULL", func(args map[string]string) string { return args["BASE"] + ":" + args["TAG"] }},
+		{"X=$NONE", "X", func(map[string]string) string { return "$NONE" }},
+		{"=nameless", "", nil},
+	}
+	for _, a := range declarations {
+		for _, b := range declarations {
+			want := maps.Clone(outer)
+			// The second is read with what the first declared.
+			if a.name != "" {
+				want[a.name] = a.value(want)
+			}
+			if b.name != "" {
+				want[b.name] = b.value(want)
+			}
+			for _, arg := range []string{"ARG", "arg"} {
+				together := withArgs(outer, arg+" "+a.text+" "+b.text)
+				apart := withArgs(withArgs(outer, arg+" "+a.text), arg+"  "+b.text)
+				if !maps.Equal(together, want) || !maps.Equal(apart, want) {
+					t.Errorf("%s %s %s = %q, and apart %q; want %q", arg, a.text, b.text, together, apart, want)
+				}
+			}
+		}
+	}
+	for _, other := range []string{"", "ARG", "ENV TAG=1", "ARGS TAG=1", "RUN ARG TAG=1"} {
+		if got := withArgs(outer, other); !maps.Equal(got, map[string]string{"BASE": "python", "TAG": "3.9"}) {
+			t.Errorf("withArgs(%q) = %q; want what was there", other, got)
+		}
+	}
+	if len(outer) != 2 || outer["TAG"] != "3.9" {
+		t.Errorf("withArgs changed what it was given to %q", outer)
 	}
 }

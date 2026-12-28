@@ -31,11 +31,17 @@ func Fetch() (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w; check the network, then retry", URL, err)
 	}
-	if resp.StatusCode >= 500 {
-		return nil, fmt.Errorf("%s: HTTP %d; endoflife.date is failing, retry later", URL, resp.StatusCode)
+	return answered(resp.StatusCode, body)
+}
+
+// answered is the catalog a response holds, or why it holds none and what to
+// do about that.
+func answered(status int, body []byte) (*Catalog, error) {
+	if status >= 500 {
+		return nil, fmt.Errorf("%s: HTTP %d; endoflife.date is failing, retry later", URL, status)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: unexpected HTTP %d; retry once, and if it persists the API has moved", URL, resp.StatusCode)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("%s: unexpected HTTP %d; retry once, and if it persists the API has moved", URL, status)
 	}
 	return Decode(body)
 }
