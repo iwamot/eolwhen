@@ -4,6 +4,7 @@
 package dockerfile
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
@@ -44,7 +45,7 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 		ref, stage, ok := from(in.text)
 		if !ok {
 			if !built {
-				declareArgs(in.text, args)
+				args = withArgs(args, in.text)
 			}
 			continue
 		}
@@ -78,28 +79,30 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 	return ds, us
 }
 
-// declareArgs records the build arguments an ARG instruction declares, with
-// the default each one was given.
+// withArgs is the build arguments with those an ARG instruction declares,
+// each with the default it was given. Any other instruction adds none.
 //
-// An ARG with no default is recorded as empty, because empty is what a
+// An ARG with no default is empty, because empty is what a
 // `docker build` with no --build-arg puts there: `FROM ${REGISTRY}python:3.12`
 // under a bare `ARG REGISTRY` builds from the official python image, and
 // that is the build the file describes. A name no ARG declares is a value
 // that only comes from outside, so it is left as it was written and the
 // reference says it could not be read.
-func declareArgs(text string, into map[string]string) {
+func withArgs(args map[string]string, text string) map[string]string {
 	fields := strings.Fields(text)
 	if len(fields) == 0 || !strings.EqualFold(fields[0], "ARG") {
-		return
+		return args
 	}
+	out := maps.Clone(args)
 	for _, field := range fields[1:] {
 		name, value, _ := strings.Cut(field, "=")
 		if name == "" {
 			continue
 		}
 		// An argument may be written in terms of the ones above it.
-		into[name] = expand(unquote(value), into)
+		out[name] = expand(unquote(value), out)
 	}
+	return out
 }
 
 // unquote takes off the quotes a default may be written in. They are the

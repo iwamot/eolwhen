@@ -159,7 +159,7 @@ func day(t time.Time) time.Time {
 // the first day without support, so a finding due today is already past.
 func Past(now time.Time, f Finding) bool { return Days(now, f) <= 0 }
 
-// Sort orders the list by the day itself, oldest first, so the most overdue
+// Sorted is the list ordered by the day itself, oldest first, so the most overdue
 // reads at the top and the timeline runs in one direction. Findings sharing
 // a day are ordered by what they name, then by where they were found, so the
 // output does not move between runs — and so the places a row lists read
@@ -168,8 +168,8 @@ func Past(now time.Time, f Finding) bool { return Days(now, f) <= 0 }
 // Where they were found is compared as a path and then as a number, because
 // a Dockerfile that names the same image in four stages would otherwise put
 // line 8 after line 62.
-func Sort(fs []Finding) {
-	slices.SortStableFunc(fs, func(a, b Finding) int {
+func Sorted(fs []Finding) []Finding {
+	return slices.SortedStableFunc(slices.Values(fs), func(a, b Finding) int {
 		return cmp.Or(a.EOL.Compare(b.EOL), cmp.Compare(a.What(), b.What()), a.Source.Compare(b.Source))
 	})
 }

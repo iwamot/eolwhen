@@ -439,3 +439,39 @@ func TestJSONCarriesTheWholeReport(t *testing.T) {
 		}
 	}
 }
+
+// backward is a list the other way round.
+func backward(fs []Finding) []Finding {
+	out := slices.Clone(fs)
+	slices.Reverse(out)
+	return out
+}
+
+// TestSortedRunsFromTheMostOverdue gives every two findings of these, in both
+// orders, among others: the day comes first, then the software, then the
+// place, whose line is a number.
+func TestSortedRunsFromTheMostOverdue(t *testing.T) {
+	var inOrder []Finding
+	for _, days := range []int{-31, 0, 14} {
+		for _, product := range []string{"node", "python"} {
+			for _, at := range []decl.Source{{File: "a", Line: 8}, {File: "a", Line: 62}, {File: "b", Line: 1}} {
+				inOrder = append(inOrder, Finding{Product: product, Cycle: "3.8", EOL: today.AddDate(0, 0, days), Source: at})
+			}
+		}
+	}
+	for turn := range inOrder {
+		given := slices.Concat(inOrder[turn:], inOrder[:turn])
+		for _, fs := range [][]Finding{given, backward(given)} {
+			before := slices.Clone(fs)
+			if got := Sorted(fs); !reflect.DeepEqual(got, inOrder) {
+				t.Errorf("Sorted from %d = %+v", turn, got)
+			}
+			if !reflect.DeepEqual(fs, before) {
+				t.Errorf("Sorted changed what it was given")
+			}
+		}
+	}
+	if got := Sorted(nil); len(got) != 0 {
+		t.Errorf("Sorted of nothing = %+v", got)
+	}
+}
