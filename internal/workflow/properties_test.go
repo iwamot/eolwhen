@@ -39,17 +39,6 @@ func written(es []yamlfile.Entry) []string {
 	return out
 }
 
-func TestAtIsTheFileAndTheLineOfTheValue(t *testing.T) {
-	for _, file := range []string{"", ".github/workflows/ci.yml"} {
-		for n := range 4 {
-			e := entries(t, strings.Repeat("# c\n", n)+"a: 1")[0]
-			if got, want := (&reader{file: file}).at(e), (decl.Source{File: file, Line: n + 1}); got != want {
-				t.Errorf("at line %d of %q = %+v; want %+v", n+1, file, got, want)
-			}
-		}
-	}
-}
-
 func TestMatchesAYAMLFileInTheWorkflowsDirectory(t *testing.T) {
 	for dir, in := range map[string]bool{
 		".github/workflows/": true, ".github/": false, "": false, "workflows/": false, "app/.github/workflows/": false, ".github/workflows": false, ".GitHub/workflows/": false,

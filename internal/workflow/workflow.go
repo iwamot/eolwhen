@@ -42,7 +42,7 @@ var setups = map[string]struct {
 	Input   string
 	Product string
 	Names   string
-	Engine  func(string) (engine, version, reason string)
+	Engine  engineOf
 }{
 	"actions/setup-node":     {Input: "node-version", Product: "node"},
 	"actions/setup-python":   {Input: "python-version", Product: "python"},
@@ -116,106 +116,108 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) 
 	if skipped != "" {
 		return nil, nil, skipped
 	}
-	r := &reader{
-		file:     file,
-		declared: map[decl.Decl]bool{},
-		reported: map[decl.Unreadable]bool{},
-	}
+	var parts []found
 	for _, root := range parsed.Roots() {
-		jobs, ok := yamlfile.Find(root, "jobs")
-		if !ok {
-			continue
-		}
-		byID, ok := jobs.Mapping()
-		if !ok {
-			continue
-		}
-		workflow := env(nil).with(root)
-		for _, job := range byID {
-			r.job(job, workflow)
-		}
+		parts = append(parts, document(root))
 	}
-	return r.ds, r.us, ""
+	all := join(parts...).in(file)
+	return all.ds, all.us, ""
 }
 
-type reader struct {
-	file string
-	ds   []decl.Decl
-	us   []decl.Unreadable
-	// declared and reported hold what has already been recorded, so that two
-	// steps reading the same matrix key record the versions it lists once.
-	// Both point at the same lines of the matrix, and one line written once
-	// is one declaration however many steps read it.
-	declared map[decl.Decl]bool
-	reported map[decl.Unreadable]bool
+// found is what a part of a workflow declares, and the lines of it that
+// could not be read, each in the order written. A source in it has the line
+// alone until in names the file.
+type found struct {
+	ds []decl.Decl
+	us []decl.Unreadable
 }
 
-func (r *reader) at(e yamlfile.Entry) decl.Source {
-	return decl.Source{File: r.file, Line: e.Line()}
+func declared(e yamlfile.Entry, product, version string) found {
+	return found{ds: []decl.Decl{{Product: product, Version: version, Source: decl.Source{Line: e.Line()}}}}
 }
 
-func (r *reader) declare(e yamlfile.Entry, product, version string) {
-	d := decl.Decl{Product: product, Version: version, Source: r.at(e)}
-	if !r.declared[d] {
-		r.declared[d] = true
-		r.ds = append(r.ds, d)
-	}
-}
-
-// report files a line that could not be read. product is the software the
-// line is about when the step names it apart from the version, as a setup-*
+// unread is a line that could not be read. product is the software the line
+// is about when the step names it apart from the version, as a setup-*
 // action does, so that a line about software the catalog does not track is
 // set aside like any other declaration of it; a runner label names its own.
-func (r *reader) report(e yamlfile.Entry, product, text, reason string, moving bool) {
-	u := decl.Unreadable{Source: r.at(e), Product: product, Text: text, Reason: reason, Moving: moving}
-	if !r.reported[u] {
-		r.reported[u] = true
-		r.us = append(r.us, u)
+func unread(e yamlfile.Entry, product, text, reason string, moving bool) found {
+	return found{us: []decl.Unreadable{{Source: decl.Source{Line: e.Line()}, Product: product, Text: text, Reason: reason, Moving: moving}}}
+}
+
+func join(parts ...found) found {
+	var out found
+	for _, p := range parts {
+		out.ds = append(out.ds, p.ds...)
+		out.us = append(out.us, p.us...)
 	}
+	return out
+}
+
+// in is what was found as declarations of the file, each of them once. Two
+// steps reading the same matrix key point at the same lines of the matrix,
+// and one line written once is one declaration however many steps read it.
+func (f found) in(file string) found {
+	var out found
+	declared := map[decl.Decl]bool{}
+	for _, d := range f.ds {
+		d.Source.File = file
+		if !declared[d] {
+			declared[d] = true
+			out.ds = append(out.ds, d)
+		}
+	}
+	reported := map[decl.Unreadable]bool{}
+	for _, u := range f.us {
+		u.Source.File = file
+		if !reported[u] {
+			reported[u] = true
+			out.us = append(out.us, u)
+		}
+	}
+	return out
+}
+
+// document reads the jobs of one YAML document.
+func document(root []yamlfile.Entry) found {
+	jobs, ok := yamlfile.Find(root, "jobs")
+	if !ok {
+		return found{}
+	}
+	byID, ok := jobs.Mapping()
+	if !ok {
+		return found{}
+	}
+	workflow := env(nil).with(root)
+	var parts []found
+	for _, e := range byID {
+		parts = append(parts, job(e, workflow))
+	}
+	return join(parts...)
 }
 
 // job reads one job: the runner it asks for, the images of its container and
 // services, and the steps it runs, with the job's matrix in hand, and each
 // step with the env: it sees.
-func (r *reader) job(job yamlfile.Entry, workflow env) {
-	entries, ok := job.Mapping()
+func job(e yamlfile.Entry, workflow env) found {
+	entries, ok := e.Mapping()
 	if !ok {
-		return
+		return found{}
 	}
 	m := matrixOf(entries)
-	vars := workflow.with(entries)
+	var parts []found
 	if e, ok := yamlfile.Find(entries, "runs-on"); ok {
-		r.runsOn(e, m)
+		parts = append(parts, runsOn(e, m))
 	}
 	if e, ok := yamlfile.Find(entries, "container"); ok {
-		r.container(e, m)
+		parts = append(parts, container(e, m))
 	}
 	if e, ok := yamlfile.Find(entries, "services"); ok {
-		if byID, ok := e.Mapping(); ok {
-			for _, svc := range byID {
-				r.container(svc, m)
-			}
-		}
+		parts = append(parts, services(e, m))
 	}
-	steps, ok := yamlfile.Find(entries, "steps")
-	if !ok {
-		return
+	if e, ok := yamlfile.Find(entries, "steps"); ok {
+		parts = append(parts, steps(e, m, workflow.with(entries)))
 	}
-	items, ok := steps.Sequence()
-	if !ok {
-		return
-	}
-	for _, item := range items {
-		step, ok := item.Mapping()
-		if !ok {
-			continue
-		}
-		uses, hasUses := yamlfile.Find(step, "uses")
-		with, hasWith := yamlfile.Find(step, "with")
-		if hasUses && hasWith {
-			r.step(uses, with, m, vars.with(step))
-		}
-	}
+	return join(parts...)
 }
 
 // matrix is the values a job's strategy.matrix lists under each key, as the
@@ -352,179 +354,233 @@ func (e env) lookup(text string) (vs []yamlfile.Entry, named, listed bool) {
 // read to the depth it has: a group holds labels, a list holds labels, and
 // there it ends. A field that names itself is then a list whose one item is
 // not a label, rather than a descent with nothing to stop it.
-func (r *reader) runsOn(e yamlfile.Entry, m matrix) {
-	if entries, ok := e.Mapping(); ok {
-		if labels, ok := yamlfile.Find(entries, "labels"); ok {
-			r.labels(labels, m)
-		}
-		return
+func runsOn(e yamlfile.Entry, m matrix) found {
+	entries, ok := e.Mapping()
+	if !ok {
+		return labels(e, m)
 	}
-	r.labels(e, m)
+	of, ok := yamlfile.Find(entries, "labels")
+	if !ok {
+		return found{}
+	}
+	return labels(of, m)
 }
 
 // labels reads either one label or a list of them. What a list holds is
 // labels, and nothing deeper.
-func (r *reader) labels(e yamlfile.Entry, m matrix) {
-	if items, ok := e.Sequence(); ok {
-		for _, item := range items {
-			r.label(item, m)
-		}
-		return
+func labels(e yamlfile.Entry, m matrix) found {
+	items, ok := e.Sequence()
+	if !ok {
+		return label(e, m)
 	}
-	r.label(e, m)
+	var parts []found
+	for _, item := range items {
+		parts = append(parts, label(item, m))
+	}
+	return join(parts...)
 }
 
-func (r *reader) label(e yamlfile.Entry, m matrix) {
-	label, ok := e.Scalar()
+func label(e yamlfile.Entry, m matrix) found {
+	text, ok := e.Scalar()
 	if !ok {
-		return
+		return found{}
 	}
-	if vs, named, listed := m.lookup(label); named {
-		if !listed {
-			r.report(e, "", oneLine(label), "takes its runner from an expression", false)
-			return
-		}
+	if vs, named, listed := m.lookup(text); named && listed {
 		// The matrix lists the labels this field stands for, and each is
 		// read where it was written. What a matrix holds is a label itself,
 		// so the matrix is done with.
+		var parts []found
 		for _, v := range vs {
-			r.label(v, nil)
+			parts = append(parts, label(v, nil))
 		}
-		return
+		return join(parts...)
 	}
 	switch {
-	case strings.Contains(label, "${{"):
-		r.report(e, "", oneLine(label), "takes its runner from an expression", false)
-	case !hosted(label):
+	case strings.Contains(text, "${{"):
+		return unread(e, "", oneLine(text), "takes its runner from an expression", false)
+	case !hosted(text):
 		// A self-hosted or custom label names a machine, not a version, so
 		// there was never a date to look for.
-	case strings.HasSuffix(label, "-latest"):
-		r.report(e, "", label, "names latest, not a version", true)
+		return found{}
+	case strings.HasSuffix(text, "-latest"):
+		return unread(e, "", text, "names latest, not a version", true)
 	default:
-		r.declare(e, Runners, catalogLabel(label))
+		return declared(e, Runners, catalogLabel(text))
 	}
+}
+
+// services reads the image of each service a job runs beside its steps.
+func services(e yamlfile.Entry, m matrix) found {
+	byID, ok := e.Mapping()
+	if !ok {
+		return found{}
+	}
+	var parts []found
+	for _, svc := range byID {
+		parts = append(parts, container(svc, m))
+	}
+	return join(parts...)
 }
 
 // container reads the image of a job's container or of one of its services.
 // A container may be written as the image alone or as a mapping holding it
 // in image:, and a service only as the mapping.
-func (r *reader) container(e yamlfile.Entry, m matrix) {
-	if entries, ok := e.Mapping(); ok {
-		img, ok := yamlfile.Find(entries, "image")
-		if !ok {
-			return
-		}
-		e = img
+func container(e yamlfile.Entry, m matrix) found {
+	entries, ok := e.Mapping()
+	if !ok {
+		return reference(e, m)
 	}
-	r.image(e, m)
+	img, ok := yamlfile.Find(entries, "image")
+	if !ok {
+		return found{}
+	}
+	return reference(img, m)
 }
 
-// image reads one image reference. A reference that is one matrix key is
+// reference reads one image reference. A reference that is one matrix key is
 // read through the values the matrix lists, each where it was written, as a
 // runner label is.
-func (r *reader) image(e yamlfile.Entry, m matrix) {
+func reference(e yamlfile.Entry, m matrix) found {
 	ref, ok := e.Scalar()
 	// An empty image is how a workflow leaves a container or a service out,
 	// often through a matrix value, so there is nothing to look up.
 	if !ok || ref == "" || image.Skip(ref) {
-		return
+		return found{}
 	}
 	if vs, named, listed := m.lookup(ref); named {
 		if !listed {
-			r.report(e, "", oneLine(ref), "takes its image from an expression", false)
-			return
+			return unread(e, "", oneLine(ref), "takes its image from an expression", false)
 		}
+		var parts []found
 		for _, v := range vs {
-			r.image(v, nil)
+			parts = append(parts, reference(v, nil))
 		}
-		return
+		return join(parts...)
 	}
 	ns, u, ok := image.Read(ref)
 	if !ok {
-		r.report(e, u.Product, oneLine(u.Text), u.Reason, u.Moving)
-		return
+		return unread(e, u.Product, oneLine(u.Text), u.Reason, u.Moving)
 	}
+	var parts []found
 	for _, n := range ns {
-		r.declare(e, n.Product, n.Version)
+		parts = append(parts, declared(e, n.Product, n.Version))
 	}
+	return join(parts...)
+}
+
+// steps reads the steps of a job, each with the variables the job sees and
+// its own over them.
+func steps(e yamlfile.Entry, m matrix, vars env) found {
+	items, ok := e.Sequence()
+	if !ok {
+		return found{}
+	}
+	var parts []found
+	for _, item := range items {
+		if entries, ok := item.Mapping(); ok {
+			parts = append(parts, step(entries, m, vars.with(entries)))
+		}
+	}
+	return join(parts...)
 }
 
 // step reads the version a setup-* action is told to install. The action name
 // decides the runtime, and where the action installs more than one
 // implementation of it, the version says which; anything else with a with:
 // block is left alone.
-func (r *reader) step(usesEntry, withEntry yamlfile.Entry, m matrix, vars env) {
+func step(entries []yamlfile.Entry, m matrix, vars env) found {
+	usesEntry, hasUses := yamlfile.Find(entries, "uses")
+	withEntry, hasWith := yamlfile.Find(entries, "with")
+	if !hasUses || !hasWith {
+		return found{}
+	}
 	uses, ok := usesEntry.Scalar()
 	if !ok {
-		return
+		return found{}
 	}
 	name, _, _ := strings.Cut(uses, "@")
 	setup, ok := setups[name]
 	if !ok {
-		return
+		return found{}
 	}
 	with, ok := withEntry.Mapping()
 	if !ok {
-		return
+		return found{}
 	}
 	product := setup.Product
 	if setup.Names != "" {
-		named, ok := r.installs(with, setup.Names)
-		if !ok {
-			return
+		named, unnamed := installs(with, setup.Names)
+		if named == "" {
+			return unnamed
 		}
 		product = named
 	}
+	var parts []found
 	for _, e := range with {
-		if e.Key != setup.Input {
-			continue
-		}
-		raw, ok := e.Scalar()
-		if !ok {
-			continue
-		}
-		vs, named, listed := m.lookup(strings.TrimSpace(raw))
-		if !named {
-			vs, named, listed = vars.lookup(strings.TrimSpace(raw))
-		}
-		if named && !listed {
-			r.report(e, product, oneLine(raw), "takes its version from an expression", false)
-			continue
-		}
-		if !named {
-			// The field carries the versions itself.
-			vs = []yamlfile.Entry{e}
-		}
-		for _, v := range vs {
-			text, ok := v.Scalar()
-			if !ok {
-				continue
-			}
-			// A version input may be a block of them, one per line, which is
-			// how a workflow installs several at once.
-			for line := range strings.SplitSeq(text, "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" {
-					continue
-				}
-				software := product
-				if setup.Engine != nil {
-					engine, rest, reason := setup.Engine(line)
-					if reason != "" {
-						r.report(v, engine, oneLine(rest), reason, true)
-						continue
-					}
-					software, line = engine, rest
-				}
-				got, reason, moving := version(line)
-				if reason != "" {
-					r.report(v, software, oneLine(line), reason, moving)
-					continue
-				}
-				r.declare(v, software, got)
-			}
+		if e.Key == setup.Input {
+			parts = append(parts, input(e, product, setup.Engine, m, vars))
 		}
 	}
+	return join(parts...)
+}
+
+// engineOf reads which implementation a version is of, as ruby.Read does.
+type engineOf func(string) (engine, version, reason string)
+
+// input reads a version input: the versions written in it, or, where it
+// stands for a matrix key or an env variable, the ones written there.
+func input(e yamlfile.Entry, product string, engine engineOf, m matrix, vars env) found {
+	raw, ok := e.Scalar()
+	if !ok {
+		return found{}
+	}
+	vs, named, listed := m.lookup(strings.TrimSpace(raw))
+	if !named {
+		vs, named, listed = vars.lookup(strings.TrimSpace(raw))
+	}
+	if !named {
+		return versions(e, product, engine)
+	}
+	if !listed {
+		return unread(e, product, oneLine(raw), "takes its version from an expression", false)
+	}
+	var parts []found
+	for _, v := range vs {
+		parts = append(parts, versions(v, product, engine))
+	}
+	return join(parts...)
+}
+
+// versions reads the versions a value holds. It may be a block of them, one
+// per line, which is how a workflow installs several at once.
+func versions(e yamlfile.Entry, product string, engine engineOf) found {
+	text, ok := e.Scalar()
+	if !ok {
+		return found{}
+	}
+	var parts []found
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			parts = append(parts, oneVersion(e, line, product, engine))
+		}
+	}
+	return join(parts...)
+}
+
+// oneVersion reads one version of the value e.
+func oneVersion(e yamlfile.Entry, text, product string, engine engineOf) found {
+	if engine != nil {
+		of, rest, reason := engine(text)
+		if reason != "" {
+			return unread(e, of, oneLine(rest), reason, true)
+		}
+		product, text = of, rest
+	}
+	v, reason, moving := version(text)
+	if reason != "" {
+		return unread(e, product, oneLine(text), reason, moving)
+	}
+	return declared(e, product, v)
 }
 
 // installs reads the input that says which software a step installs, which
@@ -532,31 +588,27 @@ func (r *reader) step(usesEntry, withEntry yamlfile.Entry, m matrix, vars env) {
 // what has a calendar; which one it is is not a thing to work out from the
 // version beside it.
 //
-// A step that does not say is left without a word. setup-java requires the
-// input, so a step missing it does not run, and there is nothing to report
-// about a step that never was. An expression is reported like any other this
-// file cannot work out.
-func (r *reader) installs(with []yamlfile.Entry, input string) (string, bool) {
-	e, found := yamlfile.Find(with, input)
-	if !found {
-		return "", false
+// A step that does not say is left without a word: no product, and nothing
+// found. setup-java requires the input, so a step missing it does not run,
+// and there is nothing to report about a step that never was. An expression
+// is reported like any other this file cannot work out.
+func installs(with []yamlfile.Entry, input string) (product string, unnamed found) {
+	e, ok := yamlfile.Find(with, input)
+	if !ok {
+		return "", found{}
 	}
 	name, ok := e.Scalar()
 	if !ok {
-		return "", false
+		return "", found{}
 	}
 	if strings.Contains(name, "${{") {
-		r.report(e, "", oneLine(name), "takes its distribution from an expression", false)
-		return "", false
+		return "", unread(e, "", oneLine(name), "takes its distribution from an expression", false)
 	}
 	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" {
-		return "", false
-	}
 	if product, ok := distributions[name]; ok {
-		return product, true
+		return product, found{}
 	}
-	return name, true
+	return name, found{}
 }
 
 // version turns a setup-* version input into a version, or says why it is
