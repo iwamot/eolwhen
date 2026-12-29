@@ -56,13 +56,33 @@ func TestMatchesAYAMLFileInTheWorkflowsDirectory(t *testing.T) {
 // TestHostedIsAFamilyAndAVersion puts everything a label may hold behind
 // every name in front of it.
 func TestHostedIsAFamilyAndAVersion(t *testing.T) {
-	for family, known := range map[string]bool{"ubuntu": true, "macos": true, "windows": true, "Ubuntu": false, "self": false, "": false, "my-ubuntu": false} {
+	for family, known := range map[string]bool{"ubuntu": true, "macos": true, "windows": true, "xcode": true, "Ubuntu": false, "self": false, "": false, "my-ubuntu": false} {
 		for rest, version := range map[string]bool{
 			"-22.04": true, "-11-arm": true, "-13": true, "-latest": true, "-9x": true,
 			"-x64-small": false, "-slim": false, "-latest-xl": false, "-": false, "": false, "22.04": false, "--1": false,
 		} {
 			if got := hosted(family + rest); got != (known && version) {
 				t.Errorf("hosted(%q) = %v; want %v", family+rest, got, known && version)
+			}
+		}
+	}
+}
+
+// TestImageOfLeavesOutTheMachine writes every machine behind every image.
+// Those of a Mac are GitHub's own words, and in any other label they are part
+// of a name somebody chose.
+func TestImageOfLeavesOutTheMachine(t *testing.T) {
+	for family, takes := range map[string]string{"macos": "-large -xlarge -intel", "xcode": "-xlarge", "ubuntu": "", "windows": "", "my-macos": "", "macosx": "", "": ""} {
+		for _, version := range []string{"-13", "-26", "-latest", "-15-arm64", ""} {
+			for _, machine := range []string{"", "-large", "-xlarge", "-intel", "-medium", "-arm", "large", "-large-x"} {
+				label := family + version + machine
+				want := label
+				if machine != "" && slices.Contains(strings.Fields(takes), machine) {
+					want = family + version
+				}
+				if got := imageOf(label); got != want {
+					t.Errorf("imageOf(%q) = %q; want %q", label, got, want)
+				}
 			}
 		}
 	}

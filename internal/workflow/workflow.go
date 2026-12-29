@@ -70,7 +70,29 @@ var distributions = map[string]string{
 
 // families are the runner images GitHub hosts. A label outside them names
 // somebody's own machine, whatever they liked to call it.
-var families = []string{"ubuntu", "macos", "windows"}
+var families = []string{"ubuntu", "macos", "windows", "xcode"}
+
+// machines are what GitHub writes after the label of an image to ask for
+// another machine to run it on: macos-15-xlarge is macOS 15 on more cores,
+// and macos-15-intel on another processor. Only the images that run on a Mac
+// have them. A larger runner of Ubuntu or Windows is named by whoever set it
+// up, so nothing after one of those says what it is.
+var machines = map[string][]string{
+	"macos": {"-large", "-xlarge", "-intel"},
+	"xcode": {"-xlarge"},
+}
+
+// imageOf is a label without the machine it asks for, which is the label of
+// the image: what goes out of support is macos-15, whatever it runs on.
+func imageOf(label string) string {
+	family, _, _ := strings.Cut(label, "-")
+	for _, machine := range machines[family] {
+		if rest, ok := strings.CutSuffix(label, machine); ok {
+			return rest
+		}
+	}
+	return label
+}
 
 // hosted reports whether a label is spelled the way one of GitHub's images
 // is: a family, then either a version or the word latest. A custom pool is
@@ -396,17 +418,18 @@ func label(e yamlfile.Entry, m matrix) found {
 		}
 		return join(parts...)
 	}
+	img := imageOf(text)
 	switch {
 	case strings.Contains(text, "${{"):
 		return unread(e, "", oneLine(text), "takes its runner from an expression", false)
-	case !hosted(text):
+	case !hosted(img):
 		// A self-hosted or custom label names a machine, not a version, so
 		// there was never a date to look for.
 		return found{}
-	case strings.HasSuffix(text, "-latest"):
+	case strings.HasSuffix(img, "-latest"):
 		return unread(e, "", text, "names latest, not a version", true)
 	default:
-		return declared(e, Runners, catalogLabel(text))
+		return declared(e, Runners, catalogLabel(img))
 	}
 }
 
