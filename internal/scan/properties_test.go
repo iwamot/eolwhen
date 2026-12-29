@@ -108,6 +108,24 @@ func TestUnreadableAtNamesThePathAndTheReason(t *testing.T) {
 	}
 }
 
+// TestBelowIsThePathFromTheRoot joins a file to every root, the top of the
+// disk among them.
+func TestBelowIsThePathFromTheRoot(t *testing.T) {
+	for _, root := range []string{"/", "/repo", "/a/b", ".", "app"} {
+		for _, rel := range []string{"Gemfile", ".github/workflows/ci.yml", "app/Gemfile", "repo"} {
+			root := filepath.FromSlash(root)
+			path := filepath.Join(root, filepath.FromSlash(rel))
+			if root == "." {
+				// WalkDir gives what is in the current directory without it.
+				path = filepath.FromSlash(rel)
+			}
+			if got := below(root, path); got != rel {
+				t.Errorf("below(%q, %q) = %q; want %q", root, path, got, rel)
+			}
+		}
+	}
+}
+
 // TestUnmarkedTakesOffOneMarkAtTheStart puts the mark before, inside and
 // after a text.
 func TestUnmarkedTakesOffOneMarkAtTheStart(t *testing.T) {

@@ -246,46 +246,60 @@ func reason(v string) (string, bool) {
 	}
 }
 
-// lineOf finds the line each tool name was written on, by looking inside the
-// [tools] table for a key with that name. It decorates the answer and never
-// decides it: a name it cannot find keeps line 0, which prints as the file
-// alone.
+// lineOf finds the line each tool was written on: the one its key is set on,
+// as node = "22" in the [tools] table or tools.node = "22" above every table,
+// or the header of a table of its own, as [tools.node]. It decorates the
+// answer and never decides it: a tool it cannot find keeps line 0, which
+// prints as the file alone.
 func lineOf(data []byte) map[string]int {
 	out := map[string]int{}
-	inTools := false
+	var table toml.Key
 	for i, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "[") {
-			header, _, _ := strings.Cut(line, "#")
-			inTools = strings.TrimSpace(header) == "[tools]"
-			continue
+		path := keyOf(raw)
+		if header := headerOf(raw); header != nil {
+			table, path = header, nil
 		}
-		if !inTools {
-			continue
-		}
-		if key := keyOf(line); key != "" {
-			out[key] = i + 1
+		path = slices.Concat(table, path)
+		if len(path) > 1 && path[0] == "tools" && out[path[1]] == 0 {
+			out[path[1]] = i + 1
 		}
 	}
 	return out
 }
 
-// keyOf is the key a line sets, without its quotes, or nothing where the line
-// sets none. A key in quotes may hold an = of its own, as the options of
-// "npm:next[exe=x]" do.
-func keyOf(line string) string {
-	if line != "" && (line[0] == '"' || line[0] == '\'') {
-		key, rest, _ := strings.Cut(line[1:], line[:1])
-		if strings.HasPrefix(strings.TrimSpace(rest), "=") {
-			return key
+// headerOf is the name of the table a line opens, or nothing where it opens
+// none.
+func headerOf(line string) toml.Key {
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "[") {
+		return nil
+	}
+	return firstKey(line)
+}
+
+// keyOf is the key a line sets, or nothing where the line sets none. It ends
+// at the first = that leaves a whole key in front, since one in quotes may
+// hold an = of its own, as the options of "npm:next[exe=x]" do.
+func keyOf(line string) toml.Key {
+	for i, r := range line {
+		if r == '=' {
+			if key := firstKey(line[:i] + "=0"); key != nil {
+				return key
+			}
 		}
-		return ""
 	}
-	key, _, ok := strings.Cut(line, "=")
-	if !ok {
-		return ""
+	return nil
+}
+
+// firstKey is the first key of a TOML document, or nothing where the text is
+// not one or has none.
+func firstKey(text string) toml.Key {
+	var doc map[string]any
+	md, err := toml.Decode(text, &doc)
+	if err != nil || len(md.Keys()) == 0 {
+		return nil
 	}
-	return strings.TrimSpace(key)
+	return md.Keys()[0]
 }
 
 // inFileOrder orders the tool names the way the file wrote them, which is

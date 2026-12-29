@@ -3,6 +3,7 @@ package toolfile
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -167,46 +168,94 @@ func TestVersionsOfReadsOneOrAList(t *testing.T) {
 	}
 }
 
-// TestKeyOfIsWhatStandsBeforeTheEqualsSign writes keys with and without
-// quotes, and with an equals sign inside the quotes and in the value.
-func TestKeyOfIsWhatStandsBeforeTheEqualsSign(t *testing.T) {
-	for _, equals := range []string{"=", " = ", "\t="} {
-		for _, value := range []string{`"20"`, `{ version = "20" }`, `"a=b"`} {
-			for _, name := range []string{"node", "npm:next", "npm:next[a=b,c=d]"} {
-				for _, quote := range []string{"", `"`, `'`} {
-					if quote == "" && name != "node" {
-						continue
-					}
-					if line := quote + name + quote + equals + value; keyOf(line) != name {
-						t.Errorf("keyOf(%q) = %q; want %q", line, keyOf(line), name)
-					}
+// written are ways TOML lets a key be written, with the parts it names.
+var written = map[string]toml.Key{
+	"node": {"node"}, `"node"`: {"node"}, "'node'": {"node"}, `"npm:@types/node"`: {"npm:@types/node"},
+	`"npm:next[a=b,c=d]"`: {"npm:next[a=b,c=d]"}, `"a\"=b"`: {`a"=b`}, `"a#b"`: {"a#b"},
+	"tools.node": {"tools", "node"}, "tools . node": {"tools", "node"}, `tools."npm:a.b"`: {"tools", "npm:a.b"},
+	"node.version": {"node", "version"}, "tools.node.version": {"tools", "node", "version"},
+}
+
+// TestKeyOfIsTheKeyALineSets sets each key to values with an equals sign, a
+// dot and a comment in them, and to one that goes on below.
+func TestKeyOfIsTheKeyALineSets(t *testing.T) {
+	for text, want := range written {
+		for _, equals := range []string{"=", " = ", "\t="} {
+			for _, value := range []string{`"20"`, `{ version = "20" }`, `"a=b" # c = d`, "[", "20.1", "\"20\"\r"} {
+				if got := keyOf("  " + text + equals + value); !slices.Equal(got, want) {
+					t.Errorf("keyOf(%q) = %q; want %q", text+equals+value, got, want)
 				}
 			}
 		}
 	}
-	for _, line := range []string{"", "node", "= 1", `"20",`, `"20"`, `"`, "]", "# node"} {
-		if got := keyOf(line); got != "" {
+	for _, line := range []string{"", "node", "= 1", `"20",`, `"a=b",`, `"20"`, `"`, "]", "# node", "# node = 1", "[tools]"} {
+		if got := keyOf(line); got != nil {
 			t.Errorf("keyOf(%q) = %q; want nothing", line, got)
 		}
 	}
 }
 
-// TestLineOfFindsTheKeysOfTheToolsTable writes a key in every spelling in the
-// table and around it. Only the table's own lines are looked through.
-func TestLineOfFindsTheKeysOfTheToolsTable(t *testing.T) {
-	for _, before := range []string{"", "\n", "node = \"1\"\n", "[settings]\nnode = \"1\"\n"} {
-		for _, name := range []string{"node", "npm:@types/node"} {
-			for _, written := range []string{name, "\"" + name + "\"", "'" + name + "'", "\t" + name} {
-				for i, equals := range []string{"=", " = "} {
-					header := []string{"[tools]", "  [tools]  # what we use"}[i]
-					body := before + header + "\n\n" + written + equals + "\"20\"\nbun = \"1\"\nno key\n= 1\n[env]\n" + written + equals + "\"x\"\n"
-					at := strings.Count(before, "\n")
-					want := map[string]int{name: at + 3, "bun": at + 4}
-					if got := lineOf([]byte(body)); !maps.Equal(got, want) {
-						t.Errorf("lineOf(%q) = %v; want %v", body, got, want)
+// TestHeaderOfIsTheTableALineOpens opens a table, and one of an array.
+func TestHeaderOfIsTheTableALineOpens(t *testing.T) {
+	for text, want := range written {
+		for _, brackets := range [][2]string{{"[", "]"}, {" [ ", " ]  # c"}, {"[[", "]]"}, {"[", "]\r"}} {
+			line := brackets[0] + text + brackets[1]
+			if got := headerOf(line); !slices.Equal(got, want) {
+				t.Errorf("headerOf(%q) = %q; want %q", line, got, want)
+			}
+			if got := headerOf(text + " = " + line); got != nil {
+				t.Errorf("headerOf(%q) = %q; want nothing", text+" = "+line, got)
+			}
+		}
+	}
+	for _, line := range []string{"", "node", "[", "]", "[]", `["20", "22"],`, "# [tools]"} {
+		if got := headerOf(line); got != nil {
+			t.Errorf("headerOf(%q) = %q; want nothing", line, got)
+		}
+	}
+}
+
+// TestFirstKeyIsNothingWithoutADocument reads what is no TOML, or has no key.
+func TestFirstKeyIsNothingWithoutADocument(t *testing.T) {
+	for text, want := range map[string]toml.Key{"a = 1\nb = 2": {"a"}, "[a]\nb = 1": {"a"}, "": nil, "# a": nil, "a": nil, "a = 1\nb": nil} {
+		if got := firstKey(text); !slices.Equal(got, want) {
+			t.Errorf("firstKey(%q) = %q; want %q", text, got, want)
+		}
+	}
+}
+
+// TestLineOfFindsEveryTool writes a tool in each way TOML has for a key of
+// the tools table, and other tables around it with a key of the same name.
+func TestLineOfFindsEveryTool(t *testing.T) {
+	const other = "[env]\nnode = \"1\"\n[tasks.tools]\nnode = \"1\"\n"
+	for _, name := range []string{"node", "npm:@types/node"} {
+		quoted := strconv.Quote(name)
+		for text, line := range map[string]int{
+			"[tools]\n\n" + quoted + " = \"20\"\nbun = [\n  \"1\",\n]\n":                               3,
+			"  [ tools ]  # what we use\n" + quoted + "='20'\r\nbun='1'\n":                             2,
+			"[tools]\n" + quoted + " = [\n  \"20\",\n]\nbun = \"1\"\n":                                 2,
+			"[tools." + quoted + "]\nversion = \"20\"\n[tools.bun]\n":                                  1,
+			"[tools]\nbun = \"1\"\n" + quoted + ".version = \"20\"\n" + quoted + ".os = [\"linux\"]\n": 3,
+			"[tools]\nbun = \"1\"\n[tools." + quoted + "]\nversion = \"20\"\n":                         3,
+		} {
+			for _, before := range []string{"", "\n", "min_version = \"1\"\n", other} {
+				for _, after := range []string{"", other} {
+					body := before + text + after
+					got := lineOf([]byte(body))
+					if got[name] != strings.Count(before, "\n")+line || got["bun"] == 0 && strings.Contains(text, "bun") || len(got) != 2 {
+						t.Errorf("lineOf(%q) = %v; want %s at %d", body, got, name, strings.Count(before, "\n")+line)
 					}
 				}
 			}
+		}
+		// Above every table, the tools table is named in the key.
+		if got := lineOf([]byte("a = 1\ntools." + quoted + " = \"20\"\n" + other)); !maps.Equal(got, map[string]int{name: 2}) {
+			t.Errorf("lineOf found %v for a dotted %s", got, name)
+		}
+	}
+	for _, body := range []string{"", other, "tools = 1\n", "node = \"1\"\n", "[tools]\n# node = \"1\"\nno key\n"} {
+		if got := lineOf([]byte(body)); len(got) != 0 {
+			t.Errorf("lineOf(%q) = %v; want nothing", body, got)
 		}
 	}
 }
@@ -332,9 +381,8 @@ func TestMiseTomlReadsEveryTool(t *testing.T) {
 	}
 }
 
-// TestMiseTomlReadsDownTheFile lists tools in every order. A tool
-// written as a table of its own has no line that is looked for, and comes
-// after the ones that have, by name.
+// TestMiseTomlReadsDownTheFile lists tools in every order, two in the table
+// and one written as a table of its own on either side of it.
 func TestMiseTomlReadsDownTheFile(t *testing.T) {
 	tools := []string{"zig", "bun", "node", "go"}
 	for _, a := range tools {
@@ -346,12 +394,10 @@ func TestMiseTomlReadsDownTheFile(t *testing.T) {
 						continue
 					}
 					var want answers
-					for i, name := range order[:2] {
-						want.add(key{name, "", name}, pins[0], "mise.toml", 5+i)
-					}
-					for _, name := range slices.Sorted(slices.Values(order[2:])) {
-						want.add(key{name, "", name}, pins[1], "mise.toml", 0)
-					}
+					want.add(key{c, "", c}, pins[1], "mise.toml", 1)
+					want.add(key{a, "", a}, pins[0], "mise.toml", 5)
+					want.add(key{b, "", b}, pins[0], "mise.toml", 6)
+					want.add(key{d, "", d}, pins[1], "mise.toml", 7)
 					want.check(t, miseToml, "mise.toml", "[tools."+c+"]\nversion = \"v2.8.4\"\n\n[tools]\n"+
 						a+" = \"1.27.1\"\n"+b+" = \"1.27.1\"\n[tools."+d+"]\nversion = \"v2.8.4\"\n", "")
 				}
