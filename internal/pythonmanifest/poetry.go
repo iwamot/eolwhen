@@ -199,8 +199,8 @@ func poetryAllows(constraint string) (span.Span, bool) {
 		if line, wild := strings.CutSuffix(v, ".*"); wild {
 			// A wildcard segment names a line of versions rather than a
 			// version, which is a range already: 1.2.* runs from 1.2 to
-			// 1.3. An operator in front of one is not Poetry.
-			if op != "" || !span.Numeric(line) {
+			// 1.3. Only equality may stand in front of one here.
+			if (op != "" && op != "==") || !span.Numeric(line) {
 				return span.Span{}, false
 			}
 			ceiling, _ := span.Next(line)
@@ -224,6 +224,11 @@ func poetryAllows(constraint string) (span.Span, bool) {
 		// the minor where one is given.
 		case "^":
 			ceiling, _ := span.AfterCompatible(v)
+			s = s.AtLeast(v).Under(ceiling)
+		case "~=":
+			// PEP 440's compatible release holds everything but the last
+			// segment given, and Poetry reads one of a single segment too.
+			ceiling, _ := span.AfterLine(v)
 			s = s.AtLeast(v).Under(ceiling)
 		case "~":
 			ceiling, _ := span.AfterMinor(v)
@@ -253,7 +258,7 @@ var spacedOperator = regexp.MustCompile(`([=!<>^~])\s+`)
 // with no operator is a version on its own, which Poetry reads as that one
 // version.
 func poetrySplit(field string) (op, v string) {
-	for _, o := range []string{"==", "!=", ">=", "<=", "^", "~", ">", "<"} {
+	for _, o := range []string{"==", "!=", ">=", "<=", "~=", "^", "~", ">", "<"} {
 		if rest, found := strings.CutPrefix(field, o); found {
 			return o, rest
 		}

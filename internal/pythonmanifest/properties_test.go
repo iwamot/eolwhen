@@ -99,7 +99,7 @@ func compatible(bound []int) spantest.Admits {
 }
 
 var pep440Ops = []spantest.Op{
-	{Text: "==", Means: spantest.Exactly, Wild: true},
+	{Text: "==", Means: spantest.Exactly, Wild: spantest.Under},
 	{Text: "!=", Means: spantest.Except, Edge: true},
 	{Text: ">=", Means: spantest.AtLeast},
 	{Text: ">", Means: spantest.Above, Edge: true},
@@ -141,8 +141,8 @@ func TestAllowsHoldsNothingPEP440DoesNotAdmit(t *testing.T) {
 }
 
 var poetryOps = []spantest.Op{
-	{Text: "", Means: spantest.Exactly, Wild: true},
-	{Text: "==", Means: spantest.Exactly},
+	{Text: "", Means: spantest.Exactly, Wild: spantest.Under},
+	{Text: "==", Means: spantest.Exactly, Wild: spantest.Under},
 	{Text: "!=", Means: spantest.Except, Edge: true},
 	{Text: ">=", Means: spantest.AtLeast},
 	{Text: ">", Means: spantest.Above, Edge: true},
@@ -150,6 +150,7 @@ var poetryOps = []spantest.Op{
 	{Text: "<", Means: spantest.Below},
 	{Text: "^", Means: spantest.Caret},
 	{Text: "~", Means: spantest.NpmTilde},
+	{Text: "~=", Means: spantest.Tilde},
 }
 
 var poetryVersions = []string{

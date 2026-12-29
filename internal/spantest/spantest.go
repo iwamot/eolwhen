@@ -34,9 +34,9 @@ type Op struct {
 	// names, which `>` and `!=` leave out: one version, and never the one
 	// that decides a cycle.
 	Edge bool
-	// Wild says a version ending in a wildcard may follow, which names the
-	// line of versions in front of it.
-	Wild bool
+	// Wild is what the operator admits for a version ending in a wildcard,
+	// given the numbers in front of it, and nil for one that takes none.
+	Wild func(bound []int) Admits
 }
 
 // Clause is one operator and version, as written and as meant.
@@ -57,7 +57,7 @@ func Clauses(ops []Op, versions []string, prefix string, wildcards ...string) []
 		for _, v := range versions {
 			c := Clause{Op: op.Text, Version: v, edge: op.Edge}
 			line, wild := strings.TrimPrefix(v, prefix), false
-			for op.Wild {
+			for op.Wild != nil {
 				i := strings.LastIndex(line, ".")
 				if i < 0 || !slices.Contains(wildcards, line[i+1:]) {
 					break
@@ -68,7 +68,7 @@ func Clauses(ops []Op, versions []string, prefix string, wildcards ...string) []
 			switch {
 			case !ok || op.Means == nil:
 			case wild:
-				c.bound, c.admits = bound, Line(len(bound))(bound)
+				c.bound, c.admits = bound, op.Wild(bound)
 			default:
 				c.bound, c.admits = bound, op.Means(bound)
 			}
@@ -133,6 +133,9 @@ func Exactly(bound []int) Admits { return func(v []int) bool { return compare(v,
 
 // Except admits everything but the bound.
 func Except(bound []int) Admits { return func(v []int) bool { return compare(v, bound) != 0 } }
+
+// Under admits the line of versions the bound names.
+func Under(bound []int) Admits { return Line(len(bound))(bound) }
 
 // Line admits the versions from the bound up that share its first held
 // segments.

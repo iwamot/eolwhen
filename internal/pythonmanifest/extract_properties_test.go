@@ -34,10 +34,12 @@ func TestRequirementTakesAPEP508LineApart(t *testing.T) {
 				}
 				for _, trailer := range trailers {
 					for _, around := range []string{"", " ", "\t"} {
-						line := around + name + extra + spec + trailer + around
-						got, specifier, ok := requirement(line)
-						if !ok || got != name || specifier != spec {
-							t.Errorf("requirement(%q) = %q, %q, %v; want %q, %q", line, got, specifier, ok, name, spec)
+						for _, written := range []string{spec, "(" + spec + ")", " ( " + spec + " ) "} {
+							line := around + name + extra + written + trailer + around
+							got, specifier, ok := requirement(line)
+							if !ok || got != name || specifier != spec {
+								t.Errorf("requirement(%q) = %q, %q, %v; want %q, %q", line, got, specifier, ok, name, spec)
+							}
 						}
 					}
 				}
@@ -100,7 +102,7 @@ func TestSplitTakesTheOperatorOffTheFront(t *testing.T) {
 // TestPoetrySplitTakesTheOperatorOffTheFront joins every operator Poetry has
 // with every version.
 func TestPoetrySplitTakesTheOperatorOffTheFront(t *testing.T) {
-	for _, op := range []string{"", "==", "!=", ">", ">=", "<", "<=", "^", "~"} {
+	for _, op := range []string{"", "==", "!=", ">", ">=", "<", "<=", "^", "~", "~="} {
 		for _, v := range []string{"4.2.0", "4", "1.2.*", "*", "latest", ""} {
 			if gotOp, gotV := poetrySplit(op + v); gotOp != op || gotV != v {
 				t.Errorf("poetrySplit(%q) = %q, %q; want %q, %q", op+v, gotOp, gotV, op, v)

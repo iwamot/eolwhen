@@ -42,6 +42,12 @@ func requirement(line string) (name, specifier string, ok bool) {
 		}
 		rest = strings.TrimSpace(tail)
 	}
+	// The specifier may stand in parentheses, as Poetry writes it.
+	if inner, found := strings.CutPrefix(rest, "("); found {
+		if inner, closed := strings.CutSuffix(inner, ")"); closed {
+			rest = strings.TrimSpace(inner)
+		}
+	}
 	return name, rest, true
 }
 

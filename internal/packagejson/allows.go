@@ -50,16 +50,10 @@ func allows(requirement string) (span.Span, bool) {
 		op, v := split(field)
 		if line, wild := trimWildcard(v); wild {
 			// A wildcard segment names a line of versions rather than a
-			// version, which is a range already: 16.x runs from 16 to 17.
-			// An operator in front of one is not npm, and a requirement
-			// that is nothing but a wildcard is every version there is and
-			// narrows nothing.
-			if op != "" || !span.Numeric(line) {
-				return span.Span{}, false
-			}
-			ceiling, _ := span.Next(line)
-			s = s.AtLeast(line).Under(ceiling)
-			continue
+			// version, as a version npm leaves unfinished does: 16.x is 16
+			// and ^16.x is ^16. One that is nothing but a wildcard is every
+			// version there is, and leaves no number to read below.
+			v = line
 		}
 		// Everything below is arithmetic on a version, so a requirement
 		// that is not one — a dist-tag, a pre-release — is given up on here
