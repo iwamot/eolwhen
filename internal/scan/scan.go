@@ -62,9 +62,6 @@ func Dir(dir string) ([]decl.Decl, []decl.Unreadable, []decl.Skipped, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	// Walking a cleaned root means every path below it is that root plus a
-	// separator plus the rest, so the part to print is a prefix away and
-	// there is no second way for the two to relate.
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// The directory that was asked about has to be readable; a
@@ -93,11 +90,7 @@ func Dir(dir string) ([]decl.Decl, []decl.Unreadable, []decl.Skipped, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		// Normalized here and nowhere else: which extractor reads a file
-		// depends on the directory it sits in, and a path that still
-		// carries the platform's separator would hide .github/workflows
-		// from the one that reads it.
-		rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+		rel := below(root, path)
 		extract, ok := extractorFor(rel)
 		if !ok {
 			return nil
@@ -129,17 +122,28 @@ func unmarked(data []byte) []byte {
 	return bytes.TrimPrefix(data, []byte("\ufeff"))
 }
 
+// below is the path of a file from the directory it was found in. Every path
+// under a cleaned root starts with the root and a separator, which the root
+// ends in already where it is the top of a disk.
+//
+// Which extractor reads a file depends on the directory it sits in, and a
+// path that still carries the platform's separator would hide
+// .github/workflows from the one that reads it.
+func below(root, path string) string {
+	const separator = string(filepath.Separator)
+	return filepath.ToSlash(strings.TrimPrefix(path, strings.TrimSuffix(root, separator)+separator))
+}
+
 // unreadableAt words a path the walk offered but could not open, so that a
 // file missing from the answer is never missing without a word.
 func unreadableAt(root, path string, err error) decl.Unreadable {
-	rel := strings.TrimPrefix(path, root+string(filepath.Separator))
 	reason := "could not be read"
 	if errors.Is(err, fs.ErrPermission) {
 		reason = "could not be read: permission denied"
 	}
 	// Nothing was read, so there is no text to quote; the path is the whole
 	// of what there is to say.
-	return decl.Unreadable{Source: decl.Source{File: filepath.ToSlash(rel)}, Reason: reason}
+	return decl.Unreadable{Source: decl.Source{File: below(root, path)}, Reason: reason}
 }
 
 // extractor reads one file. The last value is why it read nothing from the
