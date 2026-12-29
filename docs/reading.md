@@ -158,9 +158,11 @@ A `pom.xml` is the one manifest that does not close over itself. A version may b
 
 ## .NET project files
 
-A `.csproj`, `.fsproj` or `.vbproj` says which runtime the project runs on, and nothing is guessed from the text there either: the target framework monikers are a vocabulary .NET defines. The word in front of the digits says which .NET it is. `net6.0` is Microsoft .NET and `net472` is the .NET Framework, which are different products on different calendars, and the dot is what tells them apart — the `.0` in `net5.0` was added so that the two could never be read as each other. A moniker of bare digits is one digit per segment, so `net481` is 4.8.1. `net35` reads as the 3.5 service pack, which is the only 3.5 still installable and the cycle endoflife.date tracks; reading it as a plain 3.5 would reach no cycle at all and date a target that is still supported by the day the 4.0 above it expired.
+A `.csproj`, `.fsproj` or `.vbproj` says which runtime the project runs on, and nothing is guessed from the text there either: the target framework monikers are a vocabulary .NET defines. The word in front of the digits says which .NET it is. `net6.0` is Microsoft .NET and `net472` is the .NET Framework, which are different products on different calendars, and the version is what tells them apart: 5 and above is Microsoft .NET, and the .NET Framework stopped at 4.8.1. A moniker of bare digits is one digit per segment, so `net481` is 4.8.1. `net35` reads as the 3.5 service pack, which is the only 3.5 still installable and the cycle endoflife.date tracks; reading it as a plain 3.5 would reach no cycle at all and date a target that is still supported by the day the 4.0 above it expired.
 
-A platform on the end — the `-windows` of `net8.0-windows` — says which APIs the target adds rather than which version of it is meant, so it is cut away. `<TargetFrameworks>` holds several at once, and each is a declaration of its own, as each line of a `.python-version` is. A project written before the SDK-style project existed spells the same declaration `<TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>`, which only ever named a .NET Framework.
+A platform on the end — the `-windows` of `net8.0-windows` — says which APIs the target adds rather than which version of it is meant, so it is cut away. `<TargetFrameworks>` holds several at once, and each is a declaration of its own, as each line of a `.python-version` is. A project written before the SDK-style project existed spells the same declaration `<TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>`, which is a .NET Framework unless a `<TargetFrameworkIdentifier>` beside it says otherwise.
+
+A property set twice is what the later line says, as MSBuild reads it, unless the later one is under a condition: then either may be what is built, and both are read. A target framework written with a property the file has already set, such as `net$(DotNetVersion)`, is read with the value of it.
 
 ```
 $ eolwhen
@@ -168,7 +170,7 @@ $ eolwhen
  -675d  2024-11-12  dotnet 6        src/Api/Api.csproj:3
 ```
 
-A moniker naming something that is not a runtime is looked up under the name it gave, and nothing answers to it: `netstandard2.0` is an API contract rather than a thing that runs, and nobody publishes an end-of-life date for one, so it is set aside like a tool the catalog does not track. A target framework written as `$(DefaultTargetFramework)` names no version of its own — the value is in a `Directory.Build.props` or on the command line, neither of which is read — so there is nothing to place and nothing to go and change. `--verbose` accounts for both.
+A moniker naming something that is not a runtime is looked up under the name it gave, and nothing answers to it: `netstandard2.0` is an API contract rather than a thing that runs, and nobody publishes an end-of-life date for one, so it is set aside like a tool the catalog does not track. A target framework written as a `$(DefaultTargetFramework)` the file does not settle names no version of its own — the value is in a `Directory.Build.props` or on the command line, neither of which is read, or depends on a condition — so there is nothing to place and nothing to go and change. `--verbose` accounts for both.
 
 ## GitHub workflows
 

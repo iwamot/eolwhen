@@ -17,6 +17,13 @@
 // is an API contract rather than a thing that runs, and nothing publishes an
 // end-of-life date for one, so it is set aside like a tool the catalog does
 // not track.
+//
+// A project file is a program MSBuild runs from the top. A property may be
+// set twice, the later one replacing the earlier, and may be written in
+// terms of others. What such a reference stands for is read where the file
+// settles it on its own, and is left to MSBuild where another file or a
+// condition may decide it. A target framework written out under a condition
+// is read all the same, being one the project is built for somewhere.
 package projectfile
 
 import (
@@ -26,6 +33,7 @@ import (
 	"io"
 	"math"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,23 +62,27 @@ func Matches(name string) bool {
 // mid-edit not being a declaration that could not be read, and comes back as
 // the reason it was set aside, which --verbose and --json account for.
 func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) {
-	props, skipped := properties(data)
+	sets, skipped := settings(data)
 	if skipped != "" {
 		return nil, nil, skipped
 	}
+	props := settle(sets)
 	var ds []decl.Decl
 	var us []decl.Unreadable
 	for _, p := range props {
-		src := decl.Source{File: file, Line: p.line}
-		// TargetFrameworks holds several at once, semicolon-separated,
-		// which is how one project builds for more than one runtime. Each
-		// is a declaration of its own, as each line of a .python-version is.
-		for text := range strings.SplitSeq(p.value, ";") {
-			text = strings.TrimSpace(text)
-			if text == "" {
+		if p.name == identifierProperty {
+			continue
+		}
+		var id string
+		if p.name == legacy {
+			var ok bool
+			if id, ok = identifier(props, p.group); !ok {
 				continue
 			}
-			product, version, reason, moving := target(p.name, text)
+		}
+		src := decl.Source{File: file, Line: p.line}
+		for _, text := range p.values {
+			product, version, reason, moving := target(id, text)
 			if reason != "" {
 				us = append(us, decl.Unreadable{Source: src, Text: text, Reason: reason, Moving: moving})
 				continue
@@ -81,36 +93,86 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) 
 	return ds, us, ""
 }
 
-// legacy is the property an older project used to say the same thing, its
-// value written as v4.7.2. It only ever named .NET Framework versions, the
-// SDK-style project having arrived with .NET Core.
-const legacy = "TargetFrameworkVersion"
+// The properties that carry a target framework, in lower case, a property's
+// name being the same in any. Which of them a file uses says how old it is
+// rather than what it targets.
+const (
+	single = "targetframework"
+	// plural holds several at once, separated by semicolons, which is how one
+	// project builds for more than one runtime. Each is a declaration of its
+	// own, as each line of a .python-version is.
+	plural = "targetframeworks"
+	// legacy is the property an older project used to say the same thing, its
+	// value written as v4.7.2.
+	legacy = "targetframeworkversion"
+	// identifierProperty says which framework legacy is a version of.
+	identifierProperty = "targetframeworkidentifier"
+)
 
-// wanted are the properties that carry a target framework. Which of them a
-// file uses says how old it is rather than what it targets.
-var wanted = []string{"TargetFramework", "TargetFrameworks", legacy}
+// wanted are the properties read for what they say. The rest are read only
+// for what they stand for in these.
+var wanted = []string{single, plural, legacy, identifierProperty}
+
+// netFramework is what a TargetFrameworkVersion is a version of where the
+// project does not say.
+const netFramework = ".netframework"
+
+// identifier is the framework the TargetFrameworkVersion of a group is a
+// version of. ok is false where MSBuild never looks at that version: beside a
+// TargetFramework it counts only when the identifier is there as well.
+//
+// A project may set the two together under a condition for each of its
+// targets, so the identifier of the same group comes first.
+func identifier(props []property, group int) (id string, ok bool) {
+	monikers := false
+	for _, p := range props {
+		switch {
+		case len(p.values) == 0:
+		case p.name == single, p.name == plural:
+			monikers = true
+		case p.name == identifierProperty:
+			if p.group == group {
+				return p.values[0], true
+			}
+			id = p.values[0]
+		}
+	}
+	if id == "" && !monikers {
+		id = netFramework
+	}
+	return id, id != ""
+}
 
 // target says what one target framework value declares: the product and the
-// version of it, or the reason there is neither.
+// version of it, or the reason there is neither. id is the framework a
+// TargetFrameworkVersion is a version of, and is empty for a moniker, which
+// names its own.
 //
-// The version an MSBuild property stands in for is not in this file. It is
-// in a Directory.Build.props or on the command line, which is the same kind
-// of answer a manifest gives when it leaves a version to the lockfile: the
-// line names no version of its own on purpose, so there is nothing here to
-// place and nothing to go and change.
-func target(property, text string) (product, version, reason string, moving bool) {
-	if strings.Contains(text, "$(") {
-		return "", "", "is written as an MSBuild property, whose value is set outside this file", true
+// The version an MSBuild property stands in for may not be in this file. It
+// is in a Directory.Build.props or on the command line, which is the same
+// kind of answer a manifest gives when it leaves a version to the lockfile:
+// the line names no version of its own on purpose, so there is nothing here
+// to place and nothing to go and change.
+func target(id, text string) (product, version, reason string, moving bool) {
+	if strings.Contains(id+text, "$(") {
+		return "", "", "is written as an MSBuild property, whose value this file does not settle", true
 	}
-	if property == legacy {
-		v, ok := strings.CutPrefix(strings.ToLower(text), "v")
-		if !ok || !numeric(v) {
-			return "", "", "is not a .NET Framework version", false
-		}
+	if id == "" {
+		product, version, reason = moniker(text)
+		return product, version, reason, false
+	}
+	// The v is there by custom, and MSBuild reads the version without it.
+	v := strings.TrimPrefix(strings.ToLower(text), "v")
+	if !numeric(v) {
+		return "", "", "is not a target framework version", false
+	}
+	switch id = strings.ToLower(id); id {
+	case netFramework:
 		return "dotnetfx", framework(v), "", false
+	case ".netcoreapp":
+		return "dotnet", v, "", false
 	}
-	product, version, reason = moniker(text)
-	return product, version, reason, false
+	return id, v, "", false
 }
 
 // moniker reads a target framework moniker: the framework it names, and the
@@ -134,11 +196,22 @@ func moniker(text string) (product, version, reason string) {
 	if i > 0 {
 		identifier, digits = name[:i], name[i:]
 	}
+	// NuGet takes a framework by its full name as well, .NETFramework472 being
+	// net472.
+	identifier = strings.TrimPrefix(identifier, ".")
+	if identifier == "netframework" {
+		identifier = "net"
+	}
 	v := digits
 	if !strings.Contains(v, ".") {
 		v = spread(v)
 	}
 	switch {
+	case identifier == "dotnet":
+		// This is .NET Platform Standard, which came before netstandard and
+		// is an API contract as that is. It is not the .NET that the catalog
+		// has under the same word.
+		return "netplatform", digits, ""
 	case identifier != "net" && identifier != "netcoreapp":
 		// Anything else is looked up under the name it gave. A platform
 		// target may carry no version at all, which is still a declaration
@@ -212,26 +285,123 @@ func numeric(s string) bool {
 	}) < 0
 }
 
-// property is one property the file set, and the line it sits on.
+// property is what a target framework property comes to: the values it lists,
+// the line it sits on, and which PropertyGroup of the file it is in.
 type property struct {
-	name  string
-	value string
-	line  int
+	name   string
+	values []string
+	line   int
+	group  int
 }
 
-// properties reads the target framework properties a project sets, keeping
-// the line each sits on. The document is walked as tokens rather than
-// unmarshalled into a struct, because a struct has no line numbers in it and
-// the line is what a reader is sent to.
-//
-// A property is a child of a PropertyGroup and nothing else is, which is
-// what keeps the same name apart from the metadata of a project reference,
-// where it says which build of another project to use rather than what this
-// one targets.
-func properties(data []byte) (out []property, skipped string) {
+// setting is one step MSBuild takes in reading a project: a property being
+// set, or a file being imported, which has no name. Conditional is one that
+// MSBuild may pass over.
+type setting struct {
+	name        string
+	value       string
+	line        int
+	group       int
+	conditional bool
+}
+
+// settle is the target framework properties as they stand at the end of a
+// file. A property set again replaces what was there, unless it is set under
+// a condition, when either may be the one that is built, or in terms of
+// itself, when it adds to what was there.
+func settle(sets []setting) []property {
+	var out []property
+	known := map[string]string{}
+	for _, s := range sets {
+		if s.name == "" {
+			// What is imported may set any of them again.
+			clear(known)
+			continue
+		}
+		if slices.Contains(wanted, s.name) {
+			earlier := func(p property) bool { return p.name == s.name }
+			keep := s.conditional
+			p := property{name: s.name, line: s.line, group: s.group}
+			for _, written := range split(s.value) {
+				if itself(written, s.name) && slices.ContainsFunc(out, earlier) {
+					keep = true
+					continue
+				}
+				p.values = append(p.values, split(expand(written, known))...)
+			}
+			if !keep {
+				out = slices.DeleteFunc(out, earlier)
+			}
+			out = append(out, p)
+		}
+		value := expand(s.value, known)
+		if s.conditional || strings.Contains(value, "$(") {
+			delete(known, s.name)
+		} else {
+			known[s.name] = value
+		}
+	}
+	return out
+}
+
+// reReference matches a reference to a property by its name alone. One that
+// calls a function on it is MSBuild's to work out.
+var reReference = regexp.MustCompile(`\$\(([A-Za-z_][A-Za-z0-9_-]*)\)`)
+
+// itself reports whether an entry of a list is the property being set.
+func itself(entry, name string) bool {
+	ref := reReference.FindStringSubmatch(entry)
+	return ref != nil && ref[0] == entry && strings.EqualFold(ref[1], name)
+}
+
+// expand is a text with each reference to a known property standing for its
+// value. MSBuild takes one it does not know as empty, but here it may be set
+// somewhere else, so it stays as written.
+func expand(text string, known map[string]string) string {
+	return reReference.ReplaceAllStringFunc(text, func(ref string) string {
+		if v, ok := known[strings.ToLower(ref[len("$("):len(ref)-len(")")])]; ok {
+			return v
+		}
+		return ref
+	})
+}
+
+// split is the entries of a list separated by semicolons, without the empty
+// ones. A semicolon in parentheses is an argument of a function rather than
+// the end of an entry.
+func split(list string) []string {
+	var out []string
+	add := func(entry string) {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			out = append(out, entry)
+		}
+	}
+	depth, from := 0, 0
+	for i, r := range list {
+		switch {
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+		case r == ';' && depth <= 0:
+			add(list[from:i])
+			from = i + 1
+		}
+	}
+	add(list[from:])
+	return out
+}
+
+// settings reads the properties a project sets and the files it imports, in
+// order, keeping the line each sits on. The document is walked as tokens
+// rather than unmarshalled into a struct, because a struct has no line
+// numbers in it and the line is what a reader is sent to.
+func settings(data []byte) (out []setting, skipped string) {
 	data = xmlfile.UTF8(data)
 	dec := xmlfile.NewDecoder(data)
 	var stack []string
+	// conditions is how many of the elements in the stack have a condition.
+	conditions, group := 0, 0
 	for {
 		t, err := dec.Token()
 		if err != nil {
@@ -245,28 +415,55 @@ func properties(data []byte) (out []property, skipped string) {
 		}
 		switch t := t.(type) {
 		case xml.StartElement:
+			if sets(stack) {
+				// The line is taken before the element is read, so that a
+				// value written across several lines still sends the reader to
+				// the property rather than to the end of it.
+				line := lineAt(data, dec.InputOffset())
+				value, ok := text(dec)
+				if !ok {
+					return nil, decl.NotXML
+				}
+				out = append(out, setting{strings.ToLower(t.Name.Local), value, line, group, conditions > 0 || conditional(t)})
+				continue
+			}
 			stack = append(stack, t.Name.Local)
-			if len(stack) < 2 || stack[len(stack)-2] != "PropertyGroup" {
-				continue
+			switch t.Name.Local {
+			case "PropertyGroup":
+				group++
+			case "Import":
+				out = append(out, setting{})
 			}
-			i := slices.IndexFunc(wanted, func(w string) bool { return strings.EqualFold(w, t.Name.Local) })
-			if i < 0 {
-				continue
+			if conditions > 0 || conditional(t) {
+				conditions++
 			}
-			// The line is taken before the element is read, so that a
-			// value written across several lines still sends the reader to
-			// the property rather than to the end of it.
-			line := lineAt(data, dec.InputOffset())
-			value, ok := text(dec)
-			if !ok {
-				return nil, decl.NotXML
-			}
-			stack = stack[:len(stack)-1]
-			out = append(out, property{name: wanted[i], value: value, line: line})
 		case xml.EndElement:
 			stack = stack[:len(stack)-1]
+			conditions = max(conditions-1, 0)
 		}
 	}
+}
+
+// sets reports whether an element inside the ones named sets a property of
+// the project. Its parent is a PropertyGroup, which is what keeps the same
+// name apart from the metadata of a project reference, where it says which
+// build of another project to use rather than what this one targets. The
+// group itself is the project's, or that of a Choose: one in a Target sets
+// its properties while the project builds, after the framework is settled.
+func sets(stack []string) bool {
+	last := len(stack) - 1
+	if last < 1 || stack[last] != "PropertyGroup" {
+		return false
+	}
+	return !slices.ContainsFunc(stack[1:last], func(name string) bool {
+		return name != "Choose" && name != "When" && name != "Otherwise"
+	})
+}
+
+// conditional reports whether MSBuild may pass over an element: it has a
+// condition, or it is what a Choose falls back on.
+func conditional(t xml.StartElement) bool {
+	return t.Name.Local == "Otherwise" || slices.ContainsFunc(t.Attr, func(a xml.Attr) bool { return a.Name.Local == "Condition" })
 }
 
 // text reads the character data of the element the decoder has just entered,
