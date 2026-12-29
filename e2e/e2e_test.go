@@ -1,8 +1,9 @@
 // Package e2e exercises the compiled eolwhen binary as a subprocess. Unit
 // tests in the main package call run() directly; these build the actual
 // artifact and verify exit codes and stdout/stderr routing through a real
-// os.Exec boundary. They stay off the network, so every case here is one
-// that answers before endoflife.date is read.
+// os.Exec boundary. Only TestOutOfSupport uses the network: it asks
+// endoflife.date itself. Every other case is one that answers before
+// endoflife.date is read.
 //
 // A separate process is also the only place a crash can be observed: a
 // stack overflow is fatal, and nothing inside the process that meets one
@@ -138,6 +139,31 @@ func write(t *testing.T, dir, name, body string) {
 	}
 	if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestOutOfSupport runs the binary over a Dockerfile on Python 3.8, whose
+// support ended on 2024-10-07, and asks the real endoflife.date. Nothing is
+// fake. That date is past and does not move, so a failure means that eolwhen
+// no longer reads the catalog or the Dockerfile, or, with exit code 4, that
+// endoflife.date could not be read twice in a row.
+func TestOutOfSupport(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "Dockerfile", "FROM python:3.8\n")
+	// Longer than the minute the binary allows its request, so that a server
+	// that never answers is reported in the binary's own words.
+	const limit = 90 * time.Second
+	r := runBinWithin(t, limit, dir)
+	if r.exitCode == 4 {
+		t.Logf("endoflife.date could not be read, trying once more: %s", r.stderr)
+		r = runBinWithin(t, limit, dir)
+	}
+	// The days since, in front, and the version to move to, before the place,
+	// change as time passes.
+	if r.exitCode != 1 || strings.Count(r.stdout, "\n") != 1 ||
+		!strings.Contains(r.stdout, "  2024-10-07  python 3.8  ") ||
+		!strings.HasSuffix(r.stdout, "  Dockerfile:1\n") || r.stderr != "" {
+		t.Errorf("python:3.8 = %+v", r)
 	}
 }
 
