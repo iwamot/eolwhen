@@ -12,7 +12,7 @@ import (
 // unreadForms are the requirements no range is taken from, though they have one.
 var unreadForms = regexp.MustCompile(strings.Join([]string{
 	`[-+]b`, `-0`, // a pre-release or a build
-	` - `, `\|\|`, // two ends or several ranges
+	`\|\|`, `^\* - `, // several ranges, and two ends of which one is any version
 	`~>`, `^==(\d(\.\d)?$|.*[xX*])`, // operators npm takes and does not document
 }, "|"))
 

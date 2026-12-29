@@ -72,8 +72,43 @@ func TestAllowsHoldsWhatTheRequirementAdmits(t *testing.T) {
 	}
 }
 
+// TestBetweenHoldsBothEnds joins every two versions with a dash. It holds
+// what is from the lower end up and in the line of the upper one or below it,
+// and is read where both name a version.
+func TestBetweenHoldsBothEnds(t *testing.T) {
+	op := func(text string) []spantest.Op {
+		for _, o := range npmOps {
+			if o.Text == text {
+				return []spantest.Op{o}
+			}
+		}
+		panic(text)
+	}
+	from := spantest.Clauses(op(">="), npmVersions, "v", "x", "X", "*")
+	to := spantest.Clauses(op("<="), npmVersions, "v", "x", "X", "*")
+	for _, a := range from {
+		for _, b := range to {
+			for _, front := range []string{"", "=", "v"} {
+				if front == "v" && (strings.HasPrefix(a.Version, "v") || strings.HasPrefix(b.Version, "v")) {
+					continue
+				}
+				for _, dash := range []string{" - ", "  -  "} {
+					requirement := front + a.Version + dash + front + b.Version
+					got, ok := allows(requirement)
+					spantest.Check(t, requirement, got, ok, a, b)
+				}
+			}
+		}
+	}
+	for _, requirement := range []string{"4 -", "- 4", "4 - 5 6", "4 - 5 - 6", "4 -5", "4- 5", "^4 - 5", "4 - <5", "4 - 5 || 6", ">=4 - 5"} {
+		if got, ok := allows(requirement); ok {
+			t.Errorf("allows(%q) = %+v; want nothing", requirement, got)
+		}
+	}
+}
+
 // TestAllowsReadsNothingButOneRange holds that a requirement closed on its
-// own is not read once it is one side of a union or of a hyphen range, or
+// own is not read once it is one side of a union, or
 // what follows the name of somewhere else to install from.
 func TestAllowsReadsNothingButOneRange(t *testing.T) {
 	closed := []string{"^1", "^2", "1.0.0", "2.0.0", "18.x", ">=4 <6"}
@@ -89,7 +124,7 @@ func TestAllowsReadsNothingButOneRange(t *testing.T) {
 			unread = append(unread, from+a)
 		}
 		for _, b := range closed {
-			unread = append(unread, a+" || "+b, a+"||"+b, a+" - "+b)
+			unread = append(unread, a+" || "+b, a+"||"+b)
 		}
 	}
 	for _, requirement := range slices.Concat(unread, []string{"workspace:*", "owner/repo", "file:../shared"}) {

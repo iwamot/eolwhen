@@ -9,11 +9,10 @@ import (
 )
 
 // unread are the shapes of requirement this does not read. A union leaves
-// two ranges behind rather than one, and a range written as two ends with a
-// dash is npm's own spelling rather than one of the operators below. A colon
-// or a slash means the requirement is not a version range at all: an alias,
-// a workspace, a file, a repository, a tarball.
-var unread = []string{"||", " - ", ":", "/"}
+// two ranges behind rather than one. A colon or a slash means the requirement
+// is not a version range at all: an alias, a workspace, a file, a repository,
+// a tarball.
+var unread = []string{"||", ":", "/"}
 
 // operatorSpace is an operator with the version pushed away from it, which
 // npm allows and which would otherwise read as two comparators.
@@ -35,6 +34,9 @@ func allows(requirement string) (span.Span, bool) {
 		if strings.Contains(requirement, u) {
 			return span.Span{}, false
 		}
+	}
+	if ends := strings.Fields(requirement); len(ends) == 3 && ends[1] == "-" {
+		return between(ends[0], ends[2])
 	}
 	// Space is what separates one comparator from the next, and every one of
 	// them has to hold at once — except where it only pushes an operator
@@ -90,6 +92,21 @@ func allows(requirement string) (span.Span, bool) {
 		return span.Span{}, false
 	}
 	return s, true
+}
+
+// between reads a range written as two ends with a dash between them, which
+// holds both and is a whole requirement by itself. An upper end left
+// unfinished holds the whole line it names, so 18 - 20 runs to 21, and one
+// written out in full stops at itself. An end may carry the = and the v npm
+// passes over.
+func between(from, to string) (span.Span, bool) {
+	from, _ = trimWildcard(strings.TrimLeft(from, "=v"))
+	to, _ = trimWildcard(strings.TrimLeft(to, "=v"))
+	ceiling, ok := span.Next(to)
+	if !ok || !span.Numeric(from) {
+		return span.Span{}, false
+	}
+	return span.Span{}.AtLeast(from).Under(ceiling), true
 }
 
 // trimWildcard takes the wildcard segments off the end of a version: 1.x.x
