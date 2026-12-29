@@ -279,8 +279,22 @@ func (d *document) mergeSources(n ast.Node, open map[ast.Node]bool) []Entry {
 	return entries
 }
 
+// key is the name a pair is found by. What may stand in front of a name — a
+// question mark, an anchor, a tag — is no part of it.
 func key(v *ast.MappingValueNode) string {
-	return strings.ToLower(strings.TrimSpace(v.Key.GetToken().Value))
+	var n ast.Node = v.Key
+	for {
+		switch k := n.(type) {
+		case *ast.MappingKeyNode:
+			n = k.Value
+		case *ast.AnchorNode:
+			n = k.Value
+		case *ast.TagNode:
+			n = k.Value
+		default:
+			return strings.ToLower(strings.TrimSpace(n.GetToken().Value))
+		}
+	}
 }
 
 // Find returns the entry with the given key.
