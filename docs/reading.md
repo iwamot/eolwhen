@@ -184,6 +184,8 @@ A job's `container:`, written as the image or as a mapping holding it in `image:
 
 A runner label needs no translation at all: endoflife.date's runner-image product names its release cycles `macos-13` and `ubuntu-22.04`, which is exactly what `runs-on:` says. A label is only read when it is spelled the way one of GitHub's images is: a family, then a version or the word latest. A custom pool is free to start with the same word — `ubuntu-x64-small` and `ubuntu-slim` are real ones — so `self-hosted` and its kind are left alone, because they name a machine and not a version. GitHub writes `ubuntu-24.04-arm` where the catalog writes `ubuntu-24.04-arm64`, so a row spells it the catalog's way.
 
+A label for a macOS or Xcode image may also ask for a machine: `macos-15-large`, `macos-15-xlarge`, `macos-15-intel`. What goes out of support is the image, so each is read as `macos-15`, and `macos-latest-large` follows the newest one as `macos-latest` does. A larger runner of Ubuntu or Windows has the name its owner gave it, which says nothing of the kind.
+
 The runner-image catalog holds the images GitHub offers and the ones it retired most recently, so a label retired longer ago — `ubuntu-18.04`, `windows-2019` — is reported as covered by no release cycle. A workflow still asking for one has already stopped running.
 
 ### Versions written once and read elsewhere
