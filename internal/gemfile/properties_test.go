@@ -230,3 +230,69 @@ func TestMatchesTheTwoNamesAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestCodeEmptiesWhatIsNotRuby puts blocks of each kind in every order, and
+// holds that every line of Ruby stays where it was.
+func TestCodeEmptiesWhatIsNotRuby(t *testing.T) {
+	const gem = `gem "rails"`
+	blocks := []struct{ lines, code []string }{
+		{[]string{gem}, []string{gem}},
+		{[]string{" =begin", gem, "=beginning", "=end", "x = __END__", " __END__", "__END__ "}, []string{" =begin", gem, "=beginning", "=end", "x = __END__", " __END__", "__END__ "}},
+		{[]string{"=begin", gem, " =end", "=ending", "__END__", "=begin", "=end"}, make([]string, 7)},
+		{[]string{"=begin why", gem, "=end that is why"}, make([]string, 3)},
+		{[]string{"=begin\r", gem, "=end\r"}, make([]string, 3)},
+	}
+	for _, a := range blocks {
+		for _, b := range blocks {
+			lines := slices.Concat(a.lines, b.lines, []string{gem})
+			want := slices.Concat(a.code, b.code, []string{gem})
+			if got := code(lines); !slices.Equal(got, want) {
+				t.Errorf("code(%q) = %q; want %q", lines, got, want)
+			}
+			for _, end := range []string{"__END__", "__END__\r"} {
+				lines := slices.Concat(a.lines, []string{end}, b.lines)
+				want := slices.Concat(a.code, make([]string, 1+len(b.lines)))
+				if got := code(lines); !slices.Equal(got, want) {
+					t.Errorf("code(%q) = %q; want %q", lines, got, want)
+				}
+			}
+			// A comment nothing ends takes the rest of the file.
+			lines = slices.Concat(a.lines, []string{"=begin", gem, gem})
+			if got, want := code(lines), slices.Concat(a.code, make([]string, 3)); !slices.Equal(got, want) {
+				t.Errorf("code(%q) = %q; want %q", lines, got, want)
+			}
+		}
+	}
+}
+
+func TestOpensIsTheWholeWordAtTheStart(t *testing.T) {
+	for _, word := range []string{"=begin", "=end"} {
+		for after, want := range map[string]bool{"": true, " ": true, "\tx": true, "\r": true, "x": false, "=": false, "_ ": false} {
+			for _, before := range []string{"", " ", "x"} {
+				if got := opens(before+word+after, word); got != (want && before == "") {
+					t.Errorf("opens(%q, %q) = %v", before+word+after, word, got)
+				}
+			}
+		}
+		if opens(word[:3], word) {
+			t.Errorf("opens(%q, %q) is true", word[:3], word)
+		}
+	}
+}
+
+// TestExtractReadsAGemHoweverItsArgumentsAreGiven holds that the ways Ruby
+// takes them come to the same declaration.
+func TestExtractReadsAGemHoweverItsArgumentsAreGiven(t *testing.T) {
+	for _, args := range []string{`"rails", "~> 6.1.0"`, `'rails', '~> 6.1.0', require: false`, `"rails"`, `"rails", ">= 6.0", "< 7"`} {
+		wantDs, wantUs := Extract("Gemfile", []byte("gem "+args))
+		if len(wantDs)+len(wantUs) != 1 {
+			t.Fatalf("gem %s declares %+v, %+v", args, wantDs, wantUs)
+		}
+		for _, way := range []string{"gem(%)", "gem( % )", "gem (%)", "gem%", "  gem\t%", "gem(%) if x"} {
+			line := strings.Replace(way, "%", args, 1)
+			if ds, us := Extract("Gemfile", []byte(line)); !slices.Equal(ds, wantDs) || !slices.Equal(us, wantUs) {
+				t.Errorf("Extract(%q) = %+v, %+v; want %+v, %+v", line, ds, us, wantDs, wantUs)
+			}
+		}
+	}
+}

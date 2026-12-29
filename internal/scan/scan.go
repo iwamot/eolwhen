@@ -3,6 +3,7 @@
 package scan
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -106,7 +107,7 @@ func Dir(dir string) ([]decl.Decl, []decl.Unreadable, []decl.Skipped, error) {
 			us = append(us, unreadableAt(root, path, err))
 			return nil
 		}
-		newDs, newUs, reason := extract(rel, data)
+		newDs, newUs, reason := extract(rel, unmarked(data))
 		if reason != "" {
 			sk = append(sk, decl.Skipped{File: rel, Reason: reason})
 			return nil
@@ -119,6 +120,13 @@ func Dir(dir string) ([]decl.Decl, []decl.Unreadable, []decl.Skipped, error) {
 		return nil, nil, nil, err
 	}
 	return ds, us, sk, nil
+}
+
+// unmarked is a file without the byte order mark some editors put in front of
+// it. The mark says how the text is encoded and is no part of it, so it is no
+// part of the first key or version in it either.
+func unmarked(data []byte) []byte {
+	return bytes.TrimPrefix(data, []byte("\ufeff"))
 }
 
 // unreadableAt words a path the walk offered but could not open, so that a

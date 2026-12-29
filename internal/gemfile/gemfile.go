@@ -31,8 +31,8 @@ func Matches(name string) bool {
 }
 
 // gemLine is a `gem` call with a literal name: the name, and whatever the
-// line carries after it.
-var gemLine = regexp.MustCompile(`^\s*gem\s+['"]([^'"]+)['"]\s*(.*)$`)
+// line carries after it. Ruby takes the arguments with or without parentheses.
+var gemLine = regexp.MustCompile(`^\s*gem\s*\(?\s*['"]([^'"]+)['"]\s*(.*)$`)
 
 // quoted is a requirement string following a comma, which is how a gem line
 // carries more than one: gem "rails", ">= 6.0", "< 7".
@@ -48,7 +48,7 @@ var quoted = regexp.MustCompile(`^,\s*['"]([^'"]*)['"]\s*`)
 func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 	var ds []decl.Decl
 	var us []decl.Unreadable
-	for i, line := range strings.Split(string(data), "\n") {
+	for i, line := range code(strings.Split(string(data), "\n")) {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
@@ -80,6 +80,34 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 		})
 	}
 	return ds, us
+}
+
+// code is the lines with those that are not Ruby emptied: what stands between
+// =begin and =end is a comment, and what follows __END__ is data. Every line
+// keeps its place, and with it its number.
+func code(lines []string) []string {
+	out := make([]string, len(lines))
+	comment := false
+	for i, line := range lines {
+		switch {
+		case comment:
+			comment = !opens(line, "=end")
+		case opens(line, "=begin"):
+			comment = true
+		case strings.TrimSuffix(line, "\r") == "__END__":
+			return out
+		default:
+			out[i] = line
+		}
+	}
+	return out
+}
+
+// opens reports whether a line starts with the word, and with the whole of
+// it. Ruby reads neither =begin nor =end behind a space.
+func opens(line, word string) bool {
+	rest, ok := strings.CutPrefix(line, word)
+	return ok && (rest == "" || strings.ContainsAny(rest[:1], " \t\r"))
 }
 
 // requirements reads the quoted strings that follow the gem's name, and

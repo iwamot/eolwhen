@@ -1,6 +1,7 @@
 package dockerfile
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -24,6 +25,9 @@ var references = []reference{
 	{text: "python", us: []decl.Unreadable{{Product: "python", Reason: "names no tag, so it follows latest", Moving: true}}},
 	{text: "python:${UNSET}", us: []decl.Unreadable{{Product: "python", Text: "${UNSET}", Reason: "takes its version from a variable"}}},
 	{text: "scratch"},
+	{text: `"python:3.7"`, ds: []decl.Decl{{Product: "python", Version: "3.7"}}},
+	{text: "python:'3.7'", ds: []decl.Decl{{Product: "python", Version: "3.7"}}},
+	{text: "python:${UNSET:-3.8}", ds: []decl.Decl{{Product: "python", Version: "3.8"}}},
 }
 
 // found is what a Dockerfile should come to.
@@ -59,7 +63,7 @@ func (f *found) check(t *testing.T, body string) {
 // among instructions that are not a FROM.
 func TestExtractReadsEveryFrom(t *testing.T) {
 	others := []string{
-		"", "# FROM python:2.7", "RUN echo FROM python:2.7", "COPY --from=python:2.7 /a /b", "FROMAGE python:2.7", "FROM",
+		"", "# FROM python:2.7", "RUN echo FROM python:2.7", "COPY --from=python:2.7 /a /b", `RUN echo "a <<EOF b"`, "FROMAGE python:2.7", "FROM",
 		"FROM --platform=linux/amd64", "LABEL note=<<EOF", "RUN echo '<<'", "RUN cat <<", "ENV A=1", "ARG", "ARG =1",
 	}
 	for i, r := range references {
@@ -89,7 +93,7 @@ func TestExtractReadsEveryFrom(t *testing.T) {
 // first FROM, and that what the file does not say is left as written.
 func TestExtractReadsWithTheArgumentsAboveTheFirstFrom(t *testing.T) {
 	for _, r := range references {
-		if strings.Contains(r.text, "$") {
+		if strings.ContainsAny(r.text, `$"'`) {
 			continue
 		}
 		for i := range len(r.text) {
@@ -134,84 +138,175 @@ func TestFromTakesTheInstructionApart(t *testing.T) {
 	}
 }
 
-// TestUnquoteTakesOffOnePairOfQuotes puts every pair around every value.
-func TestUnquoteTakesOffOnePairOfQuotes(t *testing.T) {
-	for _, value := range []string{"", "3.9", "a b", "'x'", "\"x\""} {
-		for _, q := range []string{"\"", "'"} {
-			if got := unquote(q + value + q); got != value {
-				t.Errorf("unquote(%q) = %q; want %q", q+value+q, got, value)
+// TestWordsAreApartWhereASpaceIsNeitherQuotedNorEscaped joins words by every
+// space, and holds that each comes back as it was written.
+func TestWordsAreApartWhereASpaceIsNeitherQuotedNorEscaped(t *testing.T) {
+	for _, esc := range []byte{'\\', '`'} {
+		e := string(esc)
+		pieces := []string{"a", `"a b"`, "'a b'", "a" + e + " b", `x="a b"'c d'`, `"a` + e + `" b"`, "'a" + e + "'", `""`, "e" + e + e, "a" + e + `"`, `"it's"`}
+		for _, a := range pieces {
+			for _, b := range pieces {
+				for _, c := range pieces {
+					for _, space := range []string{" ", "\t", "  \t"} {
+						for _, around := range []string{"", " "} {
+							text := around + a + space + b + space + c + around
+							if got, closed := words(text, esc); !slices.Equal(got, []string{a, b, c}) || !closed {
+								t.Errorf("words(%q, %q) = %q, %v", text, esc, got, closed)
+							}
+						}
+					}
+				}
 			}
-			for _, whole := range []string{q, q + "x", "x" + q, q + "x" + map[string]string{"\"": "'", "'": "\""}[q]} {
-				if got := unquote(whole); got != whole {
-					t.Errorf("unquote(%q) = %q; want it whole", whole, got)
+			// One that is not closed takes in what follows.
+			for _, open := range []string{`"b c`, "'b c", `"b" "c d`} {
+				if _, closed := words(a+" "+open, esc); closed {
+					t.Errorf("words(%q, %q) closes", a+" "+open, esc)
 				}
 			}
 		}
-	}
-	if got := unquote("3.9"); got != "3.9" {
-		t.Errorf("unquote(%q) = %q; want it whole", "3.9", got)
+		if got, closed := words(" \t ", esc); len(got) != 0 || !closed {
+			t.Errorf("words of spaces = %q, %v", got, closed)
+		}
 	}
 }
 
-// argument is a reference to a build argument, and the name it gives. One
-// with no name is not read.
-type argument struct{ text, name string }
+// written is a reference to a build argument, and what it is of. One with
+// no name is not read.
+type written struct{ text, name, op, word string }
 
-var arguments = []argument{
-	{"${A}", "A"}, {"$A", "A"}, {"${_b1}", "_b1"}, {"$_b1", "_b1"}, {"${UNSET}", "UNSET"}, {"$UNSET", "UNSET"},
-	{"$", ""}, {"${", ""}, {"${A", ""}, {"${}", ""}, {"${9A}", ""}, {"$9A", ""}, {"${A:-3.9}", ""}, {"${A-B}", ""},
+var askings = []written{
+	{"${A}", "A", "", ""}, {"$A", "A", "", ""}, {"${_b1}", "_b1", "", ""}, {"$_b1", "_b1", "", ""}, {"${UNSET}", "UNSET", "", ""}, {"$UNSET", "UNSET", "", ""},
+	{"${A:-3.9}", "A", ":-", "3.9"}, {"${A-B}", "A", "-", "B"}, {"${A:+x}", "A", ":+", "x"}, {"${A+x}", "A", "+", "x"}, {"${A:?no}", "A", ":?", "no"}, {"${A?}", "A", "?", ""},
+	{"${A:-${B:-1}}", "A", ":-", "${B:-1}"}, {"${A:-}", "A", ":-", ""},
+	{"$", "", "", ""}, {"${", "", "", ""}, {"${A", "", "", ""}, {"${}", "", "", ""}, {"${9A}", "", "", ""}, {"$9A", "", "", ""}, {"${:-a}", "", "", ""},
+	{"${A%.*}", "", "", ""}, {"${A#3}", "", "", ""}, {"${A/3/4}", "", "", ""}, {"${A:x}", "", "", ""}, {"${A:-${B}", "", "", ""},
 }
 
-// TestArgRefReadsTheNameAndWhereItEnds writes each reference between texts
-// that are no part of a name.
-func TestArgRefReadsTheNameAndWhereItEnds(t *testing.T) {
+// TestArgRefReadsWhatIsAskedForAndWhereItEnds writes each reference between
+// texts that are no part of it.
+func TestArgRefReadsWhatIsAskedForAndWhereItEnds(t *testing.T) {
 	for _, before := range []string{"", "python:", "$"} {
-		for _, a := range arguments {
+		for _, r := range askings {
 			for _, after := range []string{"", "-slim", ".", "/x", "$A"} {
-				end := len(before) + len(a.text)
-				if a.name == "" {
-					end = 0
+				want := argument{}
+				if r.name != "" {
+					want = argument{name: r.name, op: r.op, word: r.word, end: len(before) + len(r.text)}
 				}
-				ref := before + a.text + after
-				if name, got, ok := argRef(ref, len(before)); name != a.name || got != end || ok != (a.name != "") {
-					t.Errorf("argRef(%q, %d) = %q, %d, %v; want %q, %d", ref, len(before), name, got, ok, a.name, end)
+				ref := before + r.text + after
+				if got, ok := argRef(ref, len(before)); got != want || ok != (r.name != "") {
+					t.Errorf("argRef(%q, %d) = %+v, %v; want %+v", ref, len(before), got, ok, want)
 				}
 			}
 		}
 	}
 }
 
-// TestExpandStandsAValueInForEveryName writes two references with text
-// around them. One that is not declared, or not a name, stays as it was, and
-// a value is not read again.
-func TestExpandStandsAValueInForEveryName(t *testing.T) {
-	args := map[string]string{"A": "3.9", "_b1": "$A"}
-	worth := func(a argument) string {
-		if v, ok := args[a.name]; ok {
-			return v
+// TestClosingIsTheBraceOfItsOwn writes whole references before the brace.
+func TestClosingIsTheBraceOfItsOwn(t *testing.T) {
+	inside := []string{"", "A", "A:-b", "${B}", "A:-${B:-${C}}x", "$B", "{"}
+	for _, a := range inside {
+		for _, b := range inside {
+			for _, after := range []string{"", "}", "-x${C}"} {
+				if got := closing(a + b + "}" + after); got != len(a+b) {
+					t.Errorf("closing(%q) = %d; want %d", a+b+"}"+after, got, len(a+b))
+				}
+			}
+			if got := closing(a + b); got != -1 {
+				t.Errorf("closing(%q) = %d; want none", a+b, got)
+			}
 		}
-		return a.text
 	}
-	for _, a := range arguments {
-		for _, b := range arguments {
+}
+
+// TestValueIsTheOneTheOperatorAsksFor puts every operator to an argument
+// with a value, with an empty one, and with none declared.
+func TestValueIsTheOneTheOperatorAsksFor(t *testing.T) {
+	args := map[string]string{"SET": "3.9", "EMPTY": "", "W": "w"}
+	type answer struct {
+		v     string
+		known bool
+	}
+	unknown := answer{}
+	for op, want := range map[string]struct{ set, empty, none answer }{
+		"":   {answer{"3.9", true}, answer{"", true}, unknown},
+		":-": {answer{"3.9", true}, answer{"w", true}, answer{"w", true}},
+		"-":  {answer{"3.9", true}, unknown, answer{"w", true}},
+		":+": {answer{"w", true}, answer{"", true}, unknown},
+		"+":  {answer{"w", true}, unknown, unknown},
+		":?": {answer{"3.9", true}, unknown, unknown},
+		"?":  {answer{"3.9", true}, unknown, unknown},
+	} {
+		for _, word := range []string{"w", "$W", `"${W}"`, "${NONE:-w}"} {
+			for name, want := range map[string]answer{"SET": want.set, "EMPTY": want.empty, "NONE": want.none} {
+				a := argument{name: name, op: op, word: word}
+				if v, known := a.value(args, '\\'); (answer{v, known}) != want {
+					t.Errorf("value of %+v = %q, %v; want %+v", a, v, known, want)
+				}
+			}
+		}
+	}
+}
+
+// TestExpandStandsAValueInForEveryReference writes two references with text
+// around them, bare and between double quotes. One the file does not answer
+// stays as it was, and a value is not read again.
+func TestExpandStandsAValueInForEveryReference(t *testing.T) {
+	args := map[string]string{"A": "3.9", "_b1": "$A"}
+	worth := map[string]string{
+		"${A}": "3.9", "$A": "3.9", "${_b1}": "$A", "$_b1": "$A", "${A:-3.9}": "3.9", "${A-B}": "3.9", "${A:+x}": "x", "${A+x}": "x",
+		"${A:?no}": "3.9", "${A?}": "3.9", "${A:-${B:-1}}": "3.9", "${A:-}": "3.9",
+	}
+	for _, a := range askings {
+		for _, b := range askings {
+			// A brace nothing closes takes in the one that follows.
+			if strings.Count(a.text, "{") != strings.Count(a.text, "}") {
+				continue
+			}
 			for _, text := range []string{"", "python:", ".", "é"} {
 				for _, between := range []string{"-", "/", "."} {
 					ref := text + a.text + between + b.text + "/"
-					// A brace nothing closes takes in the one that follows.
-					if strings.HasPrefix(a.text, "${") && !strings.HasSuffix(a.text, "}") {
-						continue
+					want := text + cmp.Or(worth[a.text], a.text) + between + cmp.Or(worth[b.text], b.text) + "/"
+					for _, q := range []string{"", `"`} {
+						if got := expand(q+ref+q, args, '\\'); got != want {
+							t.Errorf("expand(%q) = %q; want %q", q+ref+q, got, want)
+						}
 					}
-					want := text + worth(a) + between + worth(b) + "/"
-					if got := expand(ref, args); got != want {
-						t.Errorf("expand(%q) = %q; want %q", ref, got, want)
+					if got := expand("'"+ref+"'", args, '\\'); got != ref {
+						t.Errorf("expand(%q) = %q; want it whole", "'"+ref+"'", got)
 					}
 				}
 			}
 		}
 	}
-	for _, empty := range []string{"${N}", "$N"} {
-		if got := expand(empty+"/"+empty, map[string]string{"N": ""}); got != "/" {
+	for _, empty := range []string{"${N}", "$N", "${N:+x}"} {
+		if got := expand(empty+"/"+empty, map[string]string{"N": ""}, '\\'); got != "/" {
 			t.Errorf("expand of %q given nothing = %q", empty, got)
+		}
+	}
+}
+
+// TestExpandTakesOffQuotesAndEscapes puts together pieces and what each
+// comes to.
+func TestExpandTakesOffQuotesAndEscapes(t *testing.T) {
+	for _, esc := range []byte{'\\', '`'} {
+		e := string(esc)
+		pieces := map[string]string{
+			"3.9": "3.9", `"3.9"`: "3.9", "'3.9'": "3.9", `"a b"`: "a b", `""`: "", "''": "", `"it's"`: "it's", `'"'`: `"`,
+			e + "$A": "$A", `"` + e + `$A"`: "$A", e + ".": ".", `"` + e + `."`: e + ".", e + e: e, "'" + e + "'": e, e + `"`: `"`, `"` + e + `""`: `"`,
+		}
+		for a, wantA := range pieces {
+			for b, wantB := range pieces {
+				if got := expand(a+b, map[string]string{"A": "x"}, esc); got != wantA+wantB {
+					t.Errorf("expand(%q, %q) = %q; want %q", a+b, esc, got, wantA+wantB)
+				}
+			}
+		}
+		// A quote nothing closes and an escape before nothing stand for
+		// themselves.
+		for _, whole := range []string{`"`, "'", `a"b`, "a'b", "a" + e} {
+			if got := expand(whole, nil, esc); got != whole {
+				t.Errorf("expand(%q, %q) = %q; want it whole", whole, esc, got)
+			}
 		}
 	}
 }
@@ -225,6 +320,14 @@ func TestIsAlphaIsALetterOfASCII(t *testing.T) {
 	for b := range 256 {
 		if got, want := isAlpha(byte(b)), strings.IndexByte(letters, byte(b)) >= 0; got != want {
 			t.Errorf("isAlpha(%q) = %v; want %v", rune(b), got, want)
+		}
+	}
+}
+
+func TestIsSpaceIsTheSpaceOfASCII(t *testing.T) {
+	for b := range 256 {
+		if got, want := isSpace(byte(b)), strings.IndexByte(" \t\n\v\f\r", byte(b)) >= 0; got != want {
+			t.Errorf("isSpace(%q) = %v; want %v", rune(b), got, want)
 		}
 	}
 }
@@ -358,14 +461,60 @@ func TestInstructionsJoinAContinuation(t *testing.T) {
 	}
 }
 
-// heredoc is one way to open a heredoc, and the line that ends it.
-type heredoc struct {
-	text, end string
-	tabs      bool
+// opening is one way to open a heredoc, and what it opens.
+type opening struct {
+	text string
+	heredoc
 }
 
-var heredocs = []heredoc{
-	{"<<EOF", "EOF", false}, {"<<'EOF'", "EOF", false}, {`<<"EOF"`, "EOF", false}, {"3<<EOF", "EOF", false}, {"<<-EOF", "EOF", true}, {"<<-'end'", "end", true},
+var openings = []opening{
+	{"<<EOF", heredoc{"EOF", false}}, {"<<'EOF'", heredoc{"EOF", false}}, {`<<"EOF"`, heredoc{"EOF", false}}, {"3<<EOF", heredoc{"EOF", false}},
+	{"<<-EOF", heredoc{"EOF", true}}, {"<<-'end'", heredoc{"end", true}}, {"<< EOF", heredoc{"EOF", false}}, {"<<  'EOF'", heredoc{"EOF", false}},
+	{`<<"E F"`, heredoc{"E F", false}}, {"<<\\EOF", heredoc{"EOF", false}}, {"<< -EOF", heredoc{"-EOF", false}},
+}
+
+// unopened are what looks like a heredoc and opens none.
+var unopened = []string{
+	`"<<EOF"`, `"a <<EOF b"`, "' <<EOF '", `"it's <<EOF "`, "<", "<<<EOF", "a<<EOF", "<<EOF>/a<<b", "<<-", "<<''", "$((1<<2))", "\\<<EOF", "",
+}
+
+// TestHeredocsAreThoseOpenedOutsideQuotes writes two among what opens none.
+func TestHeredocsAreThoseOpenedOutsideQuotes(t *testing.T) {
+	for _, a := range openings {
+		for _, b := range openings {
+			for _, not := range unopened {
+				text := "RUN cat " + not + " " + a.text + " > /a " + not + "\t" + b.text + " " + not
+				if got, want := heredocs(text), []heredoc{a.heredoc, b.heredoc}; !slices.Equal(got, want) {
+					t.Errorf("heredocs(%q) = %+v; want %+v", text, got, want)
+				}
+			}
+		}
+		for _, open := range []string{`"`, "'"} {
+			if got := heredocs("RUN " + a.text + " " + open + "a"); got != nil {
+				t.Errorf("heredocs of a line that leaves %q open = %+v", open, got)
+			}
+		}
+	}
+	for _, not := range append(unopened, "<<") {
+		if got := heredocs("RUN echo " + not); got != nil {
+			t.Errorf("heredocs(%q) = %+v; want none", not, got)
+		}
+	}
+}
+
+func TestSplitLinesEndsALineEitherWay(t *testing.T) {
+	texts := []string{"", "FROM a", " x ", "a\rb"}
+	for _, a := range texts {
+		for _, b := range texts {
+			for _, first := range []string{"\n", "\r\n"} {
+				for _, second := range []string{"\n", "\r\n"} {
+					if got, want := splitLines([]byte(a+first+b+second)), []string{a, b, ""}; !slices.Equal(got, want) {
+						t.Errorf("splitLines(%q) = %q; want %q", a+first+b+second, got, want)
+					}
+				}
+			}
+		}
+	}
 }
 
 // carriers are the instructions, and whether each takes a heredoc.
@@ -378,19 +527,19 @@ var carriers = map[string]bool{
 // from every instruction, around lines that come close to the end of one.
 func TestSkipHeredocsStopsOnTheLastLineOfThem(t *testing.T) {
 	for carrier, takes := range carriers {
-		for _, a := range heredocs {
-			for _, b := range append(heredocs, heredoc{}) {
+		for _, a := range openings {
+			for _, b := range append(openings, opening{}) {
 				text := carrier + " cat " + a.text + " > /a " + b.text
 				lines := []string{"FROM x", text}
-				for _, h := range []heredoc{a, b} {
-					if h.end == "" {
+				for _, h := range []opening{a, b} {
+					if h.name == "" {
 						continue
 					}
-					lines = append(lines, "FROM python:2.7", h.end+" ", " "+h.end, "", "<<"+h.end)
+					lines = append(lines, "FROM python:2.7", h.name+" ", " "+h.name, "", "<<"+h.name)
 					if h.tabs {
-						lines = append(lines, "\t\t"+h.end)
+						lines = append(lines, "\t\t"+h.name)
 					} else {
-						lines = append(lines, "\t"+h.end, h.end)
+						lines = append(lines, "\t"+h.name, h.name)
 					}
 				}
 				last := len(lines) - 1
@@ -418,10 +567,10 @@ func TestSkipHeredocsStopsOnTheLastLineOfThem(t *testing.T) {
 // TestInstructionsPassOverAHeredoc holds that what a heredoc holds is no
 // instruction, and that the next one starts below all of it.
 func TestInstructionsPassOverAHeredoc(t *testing.T) {
-	for _, h := range heredocs {
+	for _, h := range openings {
 		for _, broken := range []string{"", "\\\n"} {
 			head := "RUN cat " + broken + h.text
-			body := head + "\nFROM python:2.7\nRUN \\\n" + h.end + "\nFROM a"
+			body := head + "\nFROM python:2.7\nRUN \\\n" + h.name + "\nFROM a"
 			want := []instruction{{"RUN cat " + h.text, 1}, {"FROM a", strings.Count(body, "\n") + 1}}
 			if got := instructions([]byte(body)); !slices.Equal(got, want) {
 				t.Errorf("instructions(%q) = %+v; want %+v", body, got, want)
@@ -458,7 +607,11 @@ func TestWithArgsAddsWhatAnInstructionDeclares(t *testing.T) {
 	}{
 		{"BARE", "BARE", func(map[string]string) string { return "" }},
 		{"TAG=3.12", "TAG", func(map[string]string) string { return "3.12" }},
-		{`Q="a"`, "Q", func(map[string]string) string { return "a" }},
+		{"TAG", "TAG", func(args map[string]string) string { return args["TAG"] }},
+		{`Q="a b"`, "Q", func(map[string]string) string { return "a b" }},
+		{"RAW='$TAG'", "RAW", func(map[string]string) string { return "$TAG" }},
+		{"D=${NONE:-3.8}", "D", func(map[string]string) string { return "3.8" }},
+		{"EMPTY=", "EMPTY", func(map[string]string) string { return "" }},
 		{"FULL=$BASE:${TAG}", "FULL", func(args map[string]string) string { return args["BASE"] + ":" + args["TAG"] }},
 		{"X=$NONE", "X", func(map[string]string) string { return "$NONE" }},
 		{"=nameless", "", nil},
@@ -474,8 +627,8 @@ func TestWithArgsAddsWhatAnInstructionDeclares(t *testing.T) {
 				want[b.name] = b.value(want)
 			}
 			for _, arg := range []string{"ARG", "arg"} {
-				together := withArgs(outer, arg+" "+a.text+" "+b.text)
-				apart := withArgs(withArgs(outer, arg+" "+a.text), arg+"  "+b.text)
+				together := withArgs(outer, arg+" "+a.text+" "+b.text, '\\')
+				apart := withArgs(withArgs(outer, arg+" "+a.text, '\\'), arg+"  "+b.text, '\\')
 				if !maps.Equal(together, want) || !maps.Equal(apart, want) {
 					t.Errorf("%s %s %s = %q, and apart %q; want %q", arg, a.text, b.text, together, apart, want)
 				}
@@ -483,7 +636,7 @@ func TestWithArgsAddsWhatAnInstructionDeclares(t *testing.T) {
 		}
 	}
 	for _, other := range []string{"", "ARG", "ENV TAG=1", "ARGS TAG=1", "RUN ARG TAG=1"} {
-		if got := withArgs(outer, other); !maps.Equal(got, map[string]string{"BASE": "python", "TAG": "3.9"}) {
+		if got := withArgs(outer, other, '\\'); !maps.Equal(got, map[string]string{"BASE": "python", "TAG": "3.9"}) {
 			t.Errorf("withArgs(%q) = %q; want what was there", other, got)
 		}
 	}

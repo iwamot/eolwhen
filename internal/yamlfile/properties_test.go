@@ -77,6 +77,49 @@ func TestScalarIsTheTextAsWritten(t *testing.T) {
 	}
 }
 
+// tags are what may stand before a value to say its type.
+var tags = []string{"!!str ", "!!int ", "!mine ", "! "}
+
+// TestATagLeavesTheValueAsWritten puts a tag before every value, alone and
+// with an anchor on either side of it, and refers to it from elsewhere.
+func TestATagLeavesTheValueAsWritten(t *testing.T) {
+	for _, s := range scalars {
+		if s.written == "" {
+			continue
+		}
+		for _, tag := range tags {
+			// !!str on a list is a mistake the parser stops at.
+			if !s.ok && strings.HasPrefix(tag, "!!") {
+				continue
+			}
+			// Behind a tag of somebody's own, a word is no longer YAML's.
+			if s.written == "true" || s.written == "null" {
+				s.text, s.ok = s.written, true
+			}
+			for _, way := range []string{"b: " + tag + "%s\n", "b: &x " + tag + "%s\n", "a: &x " + tag + "%s\nb: *x\n"} {
+				text := fmt.Sprintf(way, strings.TrimSuffix(s.written, "\n"))
+				d := read(t, text)
+				e := Entry{Key: "b", Value: under(t, d, "b"), doc: d}
+				if got, ok := e.Scalar(); strings.TrimSuffix(got, "\n") != strings.TrimSuffix(s.text, "\n") || ok != s.ok {
+					t.Errorf("Scalar of %q = %q, %v; want %q, %v", text, got, ok, s.text, s.ok)
+				}
+			}
+		}
+	}
+	for _, tag := range []string{"!!map", "!mine"} {
+		d := read(t, "a: "+tag+"\n  k: &x 1\nb: "+tag+" {k: *x}\n")
+		for _, key := range []string{"a", "b"} {
+			entries, ok := Entry{Value: under(t, d, key), doc: d}.Mapping()
+			if !ok || len(entries) != 1 {
+				t.Fatalf("Mapping of %q under %s = %v, %v", key, tag, entries, ok)
+			}
+			if got, ok := entries[0].Scalar(); got != "1" || !ok {
+				t.Errorf("the value of %q under %s = %q, %v; want 1", key, tag, got, ok)
+			}
+		}
+	}
+}
+
 // ways are the ways to refer to a value from the key b.
 var ways = []string{"a: &x %s\nb: *x\n", "a: &x\n  - 1\nc: &x %s\nb: *x\nd: &x 9\n"}
 
@@ -417,6 +460,7 @@ var parts = []struct {
 }{
 	{"%s: one\n", nil}, {"%s: &x one\n", []string{"x=one"}}, {"%s: {p: &y two, q: [&x three]}\n", []string{"y=two", "x=three"}},
 	{"%s: &x\n  p: &x inner\n", []string{"x=:", "x=inner"}}, {"%s: *x\n", nil},
+	{"%s: !mine {p: &z four}\n", []string{"z=four"}},
 }
 
 // TestParseGathersTheAnchorsOfEachDocument writes every three lines in one
@@ -427,7 +471,7 @@ func TestParseGathersTheAnchorsOfEachDocument(t *testing.T) {
 		for _, between := range []string{"", "---\n"} {
 			var text strings.Builder
 			want := []map[string][]string{{}}
-			for i, k := range []int{n % 5, n / 5 % 5, n / 25} {
+			for i, k := range []int{n % len(parts), n / len(parts) % len(parts), n / len(parts) / len(parts)} {
 				if i > 0 && between != "" {
 					text.WriteString(between)
 					want = append(want, map[string][]string{})

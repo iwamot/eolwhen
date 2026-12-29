@@ -24,6 +24,9 @@ var heredocDirectives = map[string]bool{"ADD": true, "COPY": true, "RUN": true}
 // stripped from the body, and the word that ends it.
 var reHeredoc = regexp.MustCompile(`^\d*<<(-?)\s*([^<]*)$`)
 
+// reOpener matches one whose word stands apart from the <<.
+var reOpener = regexp.MustCompile(`^\d*<<$`)
+
 // parserDirectives are the names a comment above the first instruction may
 // carry. A comment that is not one of them ends the directives, and the
 // escape character is whatever it was until then.
@@ -35,7 +38,7 @@ var parserDirectives = map[string]bool{"check": true, "escape": true, "syntax": 
 // COPY or ADD may open a heredoc whose body belongs to it rather than
 // standing on its own.
 func instructions(data []byte) []instruction {
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	lines := splitLines(data)
 	esc := escape(lines)
 	var out []instruction
 	for i := 0; i < len(lines); i++ {
@@ -62,6 +65,10 @@ func instructions(data []byte) []instruction {
 		i = skipHeredocs(lines, i, text)
 	}
 	return out
+}
+
+func splitLines(data []byte) []string {
+	return strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 }
 
 // escape is the character that continues a line onto the next. A Dockerfile
@@ -131,28 +138,52 @@ func skipHeredocs(lines []string, i int, text string) int {
 	if len(fields) == 0 || !heredocDirectives[strings.ToUpper(fields[0])] {
 		return i
 	}
-	for _, field := range fields[1:] {
+	for _, h := range heredocs(text) {
+		for i+1 < len(lines) {
+			i++
+			end := lines[i]
+			if h.tabs {
+				end = strings.TrimLeft(end, "\t")
+			}
+			if end == h.name {
+				break
+			}
+		}
+	}
+	return i
+}
+
+// heredoc is one an instruction opens: the word that ends it, and whether
+// that word may stand behind tabs.
+type heredoc struct {
+	name string
+	tabs bool
+}
+
+// heredocs are those a line opens, in order. One inside quotes is a string,
+// and a line whose quotes do not close opens none. The builder reads this
+// line with a backslash for its escape character whatever the file's own is.
+func heredocs(text string) []heredoc {
+	fields, closed := words(text, '\\')
+	if !closed {
+		return nil
+	}
+	var out []heredoc
+	for i := 0; i < len(fields); i++ {
+		field := fields[i]
+		if reOpener.MatchString(field) && i+1 < len(fields) {
+			i++
+			field += " " + fields[i]
+		}
 		m := reHeredoc.FindStringSubmatch(field)
 		if m == nil {
 			continue
 		}
 		// Quotes around the word say the body is not to be expanded; the
 		// word that ends it is the same either way.
-		name := strings.Trim(m[2], `"'`)
-		if name == "" {
-			continue
-		}
-		chomp := m[1] == "-"
-		for i+1 < len(lines) {
-			i++
-			end := lines[i]
-			if chomp {
-				end = strings.TrimLeft(end, "\t")
-			}
-			if end == name {
-				break
-			}
+		if name := expand(m[2], nil, '\\'); name != "" {
+			out = append(out, heredoc{name: name, tabs: m[1] == "-"})
 		}
 	}
-	return i
+	return out
 }
