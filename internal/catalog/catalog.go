@@ -229,20 +229,11 @@ func (p Product) Release(cycle string) Release {
 }
 
 // Catalog is the decoded document, indexed by every name a product answers
-// to and by every codename its cycles carry.
+// to.
 type Catalog struct {
-	products   []Product
-	byName     map[string]int
-	byCodename map[string]codename
-	byPackage  map[string]int
-}
-
-// codename is where a cycle's codename leads: the product and the release,
-// and whether the word belongs to one of them alone.
-type codename struct {
-	product int
-	release int
-	sole    bool
+	products  []Product
+	byName    map[string]int
+	byPackage map[string]int
 }
 
 type document struct {
@@ -260,10 +251,9 @@ func Decode(data []byte) (*Catalog, error) {
 		return nil, fmt.Errorf("the endoflife.date catalog came back with no products")
 	}
 	c := &Catalog{
-		products:   doc.Result,
-		byName:     make(map[string]int, len(doc.Result)*2),
-		byCodename: map[string]codename{},
-		byPackage:  map[string]int{},
+		products:  doc.Result,
+		byName:    make(map[string]int, len(doc.Result)*2),
+		byPackage: map[string]int{},
 	}
 	// Aliases go in first and names second, so a product's own name always
 	// wins over another product's alias for the same string.
@@ -293,40 +283,7 @@ func Decode(data []byte) (*Catalog, error) {
 			}
 		}
 	}
-	// A codename is indexed across the whole catalog, and a word two
-	// products both use is marked as belonging to neither.
-	for i, p := range doc.Result {
-		for j, r := range p.Releases {
-			tag := r.tag()
-			if tag == "" {
-				continue
-			}
-			was, seen := c.byCodename[tag]
-			switch {
-			case !seen:
-				c.byCodename[tag] = codename{product: i, release: j, sole: true}
-			case was.sole && was.product != i:
-				c.byCodename[tag] = codename{}
-			}
-		}
-	}
 	return c, nil
-}
-
-// ByCodename finds the product and cycle a codename names, across the whole
-// catalog. It reads the variant an image tag carries — the -bookworm in
-// python:3.12-bookworm — where the word names the software as well as the
-// version, because only Debian calls a release bookworm.
-//
-// A word two products share answers neither: which one a tag meant would be
-// a guess, and a codename is worth reading precisely because it needs none.
-func (c *Catalog) ByCodename(s string) (Product, Release, bool) {
-	at, ok := c.byCodename[strings.ToLower(s)]
-	if !ok || !at.sole {
-		return Product{}, Release{}, false
-	}
-	p := c.products[at.product]
-	return p, p.Releases[at.release], true
 }
 
 // Lookup finds a product by its name or any alias, ignoring case.

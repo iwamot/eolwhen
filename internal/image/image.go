@@ -12,6 +12,7 @@ package image
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,13 @@ var mirrorPrefixes = []string{
 	"public.ecr.aws/docker/library/",
 }
 
+// Distributions are the distributions an official image is built on that its
+// tag names by codename, spelled as the image of each is: python:3.12-bookworm
+// is on Debian, and python:3.12-noble would be on Ubuntu. The official library
+// builds on others too and names those with a number — alpine3.19, ubi9 — so
+// a word is one of these two or no distribution at all.
+var Distributions = []string{"debian", "ubuntu"}
+
 // Skip reports whether a reference is one there is nothing to look up for.
 // scratch is the empty image rather than a piece of software, so no version
 // was ever missing from it.
@@ -42,8 +50,9 @@ func Skip(ref string) bool {
 }
 
 // Named is one piece of software a reference names, with the version it
-// names for it. An empty Product means the version names the software as
-// well: a distribution codename does, and the catalog resolves it to both.
+// names for it. An empty Product means the version may name the software
+// as well, which a codename of one of the Distributions does and any other
+// word does not; which it is is the catalog's to say.
 type Named struct {
 	Product string
 	Version string
@@ -104,7 +113,7 @@ func Read(ref string) (ns []Named, u Unread, ok bool) {
 		// distribution would be the guess this package does not make.
 		return ns, Unread{}, true
 	}
-	return append(ns, base(tag)...), Unread{}, true
+	return append(ns, base(product, tag)...), Unread{}, true
 }
 
 // base reads the operating system an official image's tag says it was built
@@ -112,21 +121,27 @@ func Read(ref string) (ns []Named, u Unread, ok bool) {
 // python:3.11-bullseye run in 2026 is a supported Python on a Debian that
 // stopped getting security fixes.
 //
-// The variant is spelled after a dash — 3.12-slim-bookworm, 20-alpine3.19 —
-// and its segments say which build this is. Two kinds carry a version. A
-// segment spelled alpine3.19 names Alpine 3.19 outright. A segment that is
-// one word may be a distribution codename, which names the release and the
-// distribution at once; the catalog settles which words those are, so a
-// segment it has no codename for was slim, fpm or jre and never a
-// declaration at all.
-func base(tag string) []Named {
-	_, variant, found := strings.Cut(tag, "-")
-	if !found {
-		return nil
+// A tag is segments with a dash between them — 3.12-slim-bookworm,
+// 20-alpine3.19 — and they say which build this is. Two kinds carry the
+// version of what it stands on. A segment spelled alpine3.19 names Alpine
+// 3.19 outright. A segment that is one word may be a distribution codename,
+// which names the release and the distribution at once; the catalog settles
+// which words those are, so a segment it has no codename for was slim, fpm
+// or jre and never a declaration at all.
+//
+// The first segment is read with the rest, because a tag that follows the
+// newest release of its own software leaves the version out and starts with
+// the distribution: python:bullseye is the newest Python, on Debian 11. An
+// image that is a distribution itself is where that segment is the image's
+// own version, which it has been read as already.
+func base(product, tag string) []Named {
+	segs := strings.Split(tag, "-")
+	if slices.Contains(Distributions, product) {
+		segs = segs[1:]
 	}
 	var out []Named
-	for seg := range strings.SplitSeq(variant, "-") {
-		if v, ok := strings.CutPrefix(seg, "alpine"); ok && v != "" && v[0] >= '0' && v[0] <= '9' {
+	for _, seg := range segs {
+		if v, ok := strings.CutPrefix(seg, "alpine"); ok && numbered(v) {
 			out = append(out, Named{Product: "alpine", Version: v})
 			continue
 		}
@@ -135,6 +150,12 @@ func base(tag string) []Named {
 		}
 	}
 	return out
+}
+
+// numbered reports whether what is left of a segment starts with a digit,
+// which is how a version does.
+func numbered(s string) bool {
+	return s != "" && s[0] >= '0' && s[0] <= '9'
 }
 
 // word reports whether a tag segment is one lowercase word, which is how a
@@ -216,16 +237,22 @@ func single(name string) (string, bool) {
 	return name, true
 }
 
-// versionOf is the part of a tag that names a version. Official images spell
-// their variants after a dash — 3.9.10-slim-buster, 20-bookworm — so the
-// first segment is the version and the rest is which build of it. A tag with
-// no dash is left whole, which is what carries a codename such as bookworm
-// through to the catalog.
+// versionOf is the part of a tag that names the version of the image's own
+// software. Official images spell their variants after a dash —
+// 3.9.10-slim-buster, 20-bookworm — so the first segment is the version and
+// the rest is which build of it. A tag with no dash is left whole, which is
+// what carries a codename such as bookworm through to the catalog. Where a
+// tag leaves the version out — fpm-bookworm, bullseye — what is in front is
+// no version of the software, and the catalog finds that it follows the
+// newest one.
 //
 // A leading v is dropped, as it is everywhere else a version is read: some
-// images tag v2.1 where the catalog names the cycle 2.1. No codename starts
-// with one.
+// images tag v2.1 where the catalog names the cycle 2.1. It is dropped in
+// front of a number alone, Ubuntu 15.04 being vivid.
 func versionOf(tag string) string {
 	v, _, _ := strings.Cut(tag, "-")
-	return strings.TrimPrefix(v, "v")
+	if rest, ok := strings.CutPrefix(v, "v"); ok && numbered(rest) {
+		return rest
+	}
+	return v
 }

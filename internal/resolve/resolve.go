@@ -9,6 +9,7 @@ import (
 	"github.com/iwamot/eolwhen/internal/catalog"
 	"github.com/iwamot/eolwhen/internal/cycle"
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/image"
 	"github.com/iwamot/eolwhen/internal/span"
 	"github.com/iwamot/eolwhen/internal/timeline"
 )
@@ -241,17 +242,27 @@ func predating(p catalog.Product, d decl.Decl) (string, catalog.Release, bool) {
 // codename places a declaration whose version names its software as well:
 // the -bookworm an image tag carries, which says Debian and 12 in one word.
 //
-// A word the catalog has no codename for is dropped without any word of its
+// The word is looked up among the distributions official images are built on
+// and nowhere else. Other software names its releases too, in some of the
+// same words — OPNsense has a Noble of its own, and Devuan a Jessie — and
+// none of it is what python:3.12-noble can stand on.
+//
+// A word none of them has for a codename is dropped without any word of its
 // own. It was a build variant — slim, fpm, jre — and not a declaration read
 // wrong, so there is nothing to account for and nothing to report: the tag
 // segments an image carries are not all versions, and only the catalog can
 // say which of them are.
 func codename(c *catalog.Catalog, d decl.Decl) Result {
-	p, release, ok := c.ByCodename(d.Version)
-	if !ok {
-		return Result{}
+	for _, name := range image.Distributions {
+		p, ok := c.Lookup(name)
+		if !ok {
+			continue
+		}
+		if release, ok := p.ByCodename(d.Version); ok {
+			return placed(found{p, release.Name, d, timeline.ByCodename, timeline.DatedByCycle}, release)
+		}
 	}
-	return placed(found{p, release.Name, d, timeline.ByCodename, timeline.DatedByCycle}, release)
+	return Result{}
 }
 
 // found is a declaration that reached a release cycle, with what it took to

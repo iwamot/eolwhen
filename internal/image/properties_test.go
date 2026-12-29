@@ -38,16 +38,26 @@ func repositories() []repository {
 	return out
 }
 
-var versions = []struct{ written, version string }{
-	{"3.7", "3.7"}, {"18.04", "18.04"}, {"7", "7"}, {"3.9.10", "3.9.10"}, {"v2.1", "2.1"}, {"v20", "20"}, {"bookworm", "bookworm"}, {"jammy", "jammy"},
+// versions are what a tag may start with: the version of the image's own
+// software, or, where that is left out, the distribution under it.
+var versions = []struct {
+	written, version string
+	names            []Named
+}{
+	{"3.7", "3.7", nil}, {"18.04", "18.04", nil}, {"7", "7", nil}, {"3.9.10", "3.9.10", nil}, {"v2.1", "2.1", nil}, {"v20", "20", nil},
+	{"bookworm", "bookworm", []Named{{Version: "bookworm"}}}, {"vivid", "vivid", []Named{{Version: "vivid"}}}, {"fpm", "fpm", []Named{{Version: "fpm"}}},
+	{"alpine3.14", "alpine3.14", []Named{{Product: "alpine", Version: "3.14"}}},
 }
 
-// segments are what may follow the version in an official image's tag, and
-// what each declares of its own.
-var segments = []struct {
+// segment is a part of an official image's tag, and what it declares of the
+// distribution under the image.
+type segment struct {
 	written string
 	names   []Named
-}{
+}
+
+// segments are parts of a tag that are no version of the image's own.
+var segments = []segment{
 	{"slim", []Named{{Version: "slim"}}},
 	{"bookworm", []Named{{Version: "bookworm"}}},
 	{"alpine", []Named{{Version: "alpine"}}},
@@ -135,24 +145,48 @@ func TestWordIsLowercaseLettersAlone(t *testing.T) {
 	}
 }
 
-// TestBaseReadsEverySegmentAfterTheVersion writes up to two segments after a
-// version, which itself is never one of them.
-func TestBaseReadsEverySegmentAfterTheVersion(t *testing.T) {
-	for _, v := range versions {
-		if got := base(v.written); got != nil {
-			t.Errorf("base(%q) = %+v; want nothing", v.written, got)
+// TestBaseReadsEverySegment writes up to three segments of a tag, the first
+// of which is the version of an image that is a distribution itself.
+func TestBaseReadsEverySegment(t *testing.T) {
+	parts := slices.Clone(segments)
+	for _, v := range []string{"3.7", "18.04", "v2.1", "20230624"} {
+		parts = append(parts, segment{v, nil})
+	}
+	check := func(first segment, rest ...segment) {
+		tag := first.written
+		var after []Named
+		for _, s := range rest {
+			tag += "-" + s.written
+			after = append(after, s.names...)
 		}
-		for _, a := range segments {
-			if got := base(v.written + "-" + a.written); !slices.Equal(got, a.names) {
-				t.Errorf("base(%q) = %+v; want %+v", v.written+"-"+a.written, got, a.names)
-			}
-			for _, b := range segments {
-				tag := v.written + "-" + a.written + "-" + b.written
-				if got, want := base(tag), slices.Concat(a.names, b.names); !slices.Equal(got, want) {
-					t.Errorf("base(%q) = %+v; want %+v", tag, got, want)
-				}
+		for product, own := range map[string][]Named{"python": first.names, "node": first.names, "buildpack-deps": first.names, "debian": nil, "ubuntu": nil} {
+			if got, want := base(product, tag), slices.Concat(own, after); !slices.Equal(got, want) {
+				t.Errorf("base(%q, %q) = %+v; want %+v", product, tag, got, want)
 			}
 		}
+	}
+	for _, a := range parts {
+		check(a)
+		for _, b := range parts {
+			check(a, b)
+			for _, c := range parts {
+				check(a, b, c)
+			}
+		}
+	}
+}
+
+func TestNumberedStartsWithADigit(t *testing.T) {
+	for b := range 256 {
+		for _, rest := range []string{"", "a", "1"} {
+			s := string([]byte{byte(b)}) + rest
+			if got, want := numbered(s), b >= '0' && b <= '9'; got != want {
+				t.Errorf("numbered(%q) = %v; want %v", s, got, want)
+			}
+		}
+	}
+	if numbered("") {
+		t.Error("numbered of nothing is true")
 	}
 }
 
@@ -175,6 +209,9 @@ func TestReadNamesTheImageAndItsBase(t *testing.T) {
 			for _, variant := range variants {
 				want := []Named{{Product: r.product, Version: v.version}}
 				if r.official {
+					if r.product != "debian" {
+						want = append(want, v.names...)
+					}
 					want = append(want, variant.names...)
 				}
 				for _, pinned := range []string{"", "@" + digest} {
