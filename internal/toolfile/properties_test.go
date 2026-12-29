@@ -167,6 +167,30 @@ func TestVersionsOfReadsOneOrAList(t *testing.T) {
 	}
 }
 
+// TestKeyOfIsWhatStandsBeforeTheEqualsSign writes keys with and without
+// quotes, and with an equals sign inside the quotes and in the value.
+func TestKeyOfIsWhatStandsBeforeTheEqualsSign(t *testing.T) {
+	for _, equals := range []string{"=", " = ", "\t="} {
+		for _, value := range []string{`"20"`, `{ version = "20" }`, `"a=b"`} {
+			for _, name := range []string{"node", "npm:next", "npm:next[a=b,c=d]"} {
+				for _, quote := range []string{"", `"`, `'`} {
+					if quote == "" && name != "node" {
+						continue
+					}
+					if line := quote + name + quote + equals + value; keyOf(line) != name {
+						t.Errorf("keyOf(%q) = %q; want %q", line, keyOf(line), name)
+					}
+				}
+			}
+		}
+	}
+	for _, line := range []string{"", "node", "= 1", `"20",`, `"20"`, `"`, "]", "# node"} {
+		if got := keyOf(line); got != "" {
+			t.Errorf("keyOf(%q) = %q; want nothing", line, got)
+		}
+	}
+}
+
 // TestLineOfFindsTheKeysOfTheToolsTable writes a key in every spelling in the
 // table and around it. Only the table's own lines are looked through.
 func TestLineOfFindsTheKeysOfTheToolsTable(t *testing.T) {

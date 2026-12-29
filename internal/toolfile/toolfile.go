@@ -263,16 +263,29 @@ func lineOf(data []byte) map[string]int {
 		if !inTools {
 			continue
 		}
-		key, _, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.Trim(strings.TrimSpace(key), `"'`)
-		if key != "" {
+		if key := keyOf(line); key != "" {
 			out[key] = i + 1
 		}
 	}
 	return out
+}
+
+// keyOf is the key a line sets, without its quotes, or nothing where the line
+// sets none. A key in quotes may hold an = of its own, as the options of
+// "npm:next[exe=x]" do.
+func keyOf(line string) string {
+	if line != "" && (line[0] == '"' || line[0] == '\'') {
+		key, rest, _ := strings.Cut(line[1:], line[:1])
+		if strings.HasPrefix(strings.TrimSpace(rest), "=") {
+			return key
+		}
+		return ""
+	}
+	key, _, ok := strings.Cut(line, "=")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(key)
 }
 
 // inFileOrder orders the tool names the way the file wrote them, which is
