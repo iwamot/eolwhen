@@ -1,6 +1,7 @@
 package projectfile
 
 import (
+	"encoding/xml"
 	"slices"
 	"strconv"
 	"strings"
@@ -354,6 +355,94 @@ var blocks = []block{
 	{"<ItemGroup><ProjectReference><TargetFramework>net48</TargetFramework></ProjectReference></ItemGroup>\n", nil, 0},
 	{"<TargetFramework>net48</TargetFramework>\n", nil, 0},
 	{"", nil, 0},
+}
+
+// TestSetsIsForAPropertyGroupMSBuildEvaluates nests a PropertyGroup in every
+// place the project file schema gives it: under the project, and under the
+// When and Otherwise of a Choose, which may hold another Choose.
+func TestSetsIsForAPropertyGroupMSBuildEvaluates(t *testing.T) {
+	places := [][]string{{"Project"}}
+	for from := 0; len(places) < 1+2+4+8; from++ {
+		for _, branch := range []string{"When", "Otherwise"} {
+			places = append(places, slices.Concat(places[from], []string{"Choose", branch}))
+		}
+	}
+	for _, place := range places {
+		for _, c := range []struct {
+			under []string
+			want  bool
+		}{
+			{[]string{"PropertyGroup"}, true},
+			// What a property holds is its value.
+			{[]string{"PropertyGroup", "TargetFramework"}, false},
+			{nil, false},
+			{[]string{"Choose"}, false},
+			// The same name is metadata on an item.
+			{[]string{"ItemGroup"}, false},
+			{[]string{"ItemGroup", "ProjectReference"}, false},
+		} {
+			stack := slices.Concat(place, c.under)
+			if got := sets(stack); got != c.want {
+				t.Errorf("sets(%q) = %v; want %v", stack, got, c.want)
+			}
+		}
+	}
+	// These the schema has under the project alone. A PropertyGroup in a
+	// target is evaluated while the target runs.
+	for _, stack := range [][]string{
+		nil,
+		{"Project", "Target"},
+		{"Project", "Target", "PropertyGroup"},
+		{"Project", "Target", "ItemGroup", "ProjectReference"},
+		{"Project", "ItemDefinitionGroup", "ProjectReference"},
+		{"Project", "ImportGroup"},
+		{"Project", "ProjectExtensions"},
+		{"Project", "UsingTask", "ParameterGroup"},
+	} {
+		if sets(stack) {
+			t.Errorf("sets(%q) = true", stack)
+		}
+	}
+}
+
+// TestConditionalIsWhatMSBuildMayPassOver writes each element that supports a
+// Condition with one and without, before and after its other attributes. An
+// Otherwise takes no attributes and depends on the conditions of the When
+// elements above it.
+func TestConditionalIsWhatMSBuildMayPassOver(t *testing.T) {
+	attr := func(name, value string) xml.Attr { return xml.Attr{Name: xml.Name{Local: name}, Value: value} }
+	element := func(name string, attrs ...xml.Attr) xml.StartElement {
+		return xml.StartElement{Name: xml.Name{Local: name}, Attr: attrs}
+	}
+	others := map[string][]xml.Attr{
+		"PropertyGroup":   nil,
+		"TargetFramework": nil,
+		"ItemGroup":       nil,
+		"ImportGroup":     nil,
+		"Import":          {attr("Project", "Condition.props"), attr("Sdk", "Condition")},
+		"Compile":         {attr("Include", "Condition"), attr("Exclude", "Otherwise")},
+		"Target":          {attr("Name", "Condition"), attr("DependsOnTargets", "Otherwise")},
+	}
+	for name, attrs := range others {
+		if e := element(name, attrs...); conditional(e) {
+			t.Errorf("conditional(%+v) = true", e)
+		}
+		for _, condition := range []string{"'$(OS)' == 'Windows_NT'", "Exists('a.props')", "!$(X)", "true", "false"} {
+			for i := range len(attrs) + 1 {
+				if e := element(name, slices.Insert(slices.Clone(attrs), i, attr("Condition", condition))...); !conditional(e) {
+					t.Errorf("conditional(%+v) = false", e)
+				}
+			}
+		}
+	}
+	for e, want := range map[string]bool{"Otherwise": true, "Choose": false, "Project": false} {
+		if got := conditional(element(e)); got != want {
+			t.Errorf("conditional of a bare %s = %v; want %v", e, got, want)
+		}
+	}
+	if !conditional(element("When", attr("Condition", "'$(X)' == ''"))) {
+		t.Error("conditional of a When = false")
+	}
 }
 
 // TestSettingsAreThoseOfTheProject writes every block above every other, with
