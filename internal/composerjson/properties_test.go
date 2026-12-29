@@ -61,6 +61,7 @@ func TestAnExclusionNarrowsNothing(t *testing.T) {
 var composerOps = []spantest.Op{
 	{Text: "", Means: spantest.Exactly, Wild: spantest.Under},
 	{Text: "=", Means: spantest.Exactly},
+	{Text: "==", Means: spantest.Exactly},
 	{Text: ">=", Means: spantest.AtLeast},
 	{Text: ">", Means: spantest.Above, Edge: true},
 	{Text: "<", Means: spantest.Below},
@@ -68,18 +69,19 @@ var composerOps = []spantest.Op{
 	{Text: "^", Means: spantest.Caret},
 	{Text: "~", Means: spantest.Tilde},
 	{Text: "!=", Means: spantest.Except, Edge: true},
+	{Text: "<>", Means: spantest.Except, Edge: true},
 }
 
 var composerVersions = []string{
 	"8", "9", "8.0", "8.1", "8.5", "9.0", "10.4", "0.3.0", "0.0.3", "1.2.3", "8.0.3", "10.4.0", "v1.2.3", "v8.1",
-	"8.*", "8.1.*", "*", "x.*", "latest", "8.1.0rc1", "dev-main", "8.0@dev",
+	"8.*", "8.1.*", "8.x", "8.1.x", "8.*.*", "*", "x", "x.*", "latest", "8.1.0rc1", "dev-main", "8.x-dev",
 }
 
 // TestAllowsHoldsWhatTheConstraintAdmits reads every constraint there is to
 // write with those, alone and beside every other, separated in each of the
 // ways Composer allows and with an operator held away from its version.
 func TestAllowsHoldsWhatTheConstraintAdmits(t *testing.T) {
-	clauses := spantest.Clauses(composerOps, composerVersions, "v", "*")
+	clauses := spantest.Clauses(composerOps, composerVersions, "v", "*", "x")
 	check := func(sep string, cs ...spantest.Clause) {
 		for _, space := range []string{"", " "} {
 			var written []string
@@ -102,18 +104,77 @@ func TestAllowsHoldsWhatTheConstraintAdmits(t *testing.T) {
 	}
 }
 
+// TestADashHoldsBothEnds writes every version with every other as the two
+// ends of a range, alone and with a requirement on either side. An upper end
+// admits the line it names as well as everything short of it.
+func TestADashHoldsBothEnds(t *testing.T) {
+	through := func(bound []int) spantest.Admits {
+		upTo, line := spantest.UpTo(bound), spantest.Under(bound)
+		return func(v []int) bool { return upTo(v) || line(v) }
+	}
+	from := spantest.Clauses([]spantest.Op{{Means: spantest.AtLeast}}, composerVersions, "v")
+	to := spantest.Clauses([]spantest.Op{{Means: through}}, composerVersions, "v")
+	beside := spantest.Clauses([]spantest.Op{{Text: "<", Means: spantest.Below}, {Text: "^", Means: spantest.Caret}}, []string{"8.1", "9"}, "v")
+	for _, a := range from {
+		for _, b := range to {
+			ends := a.Version + " - " + b.Version
+			got, ok := allows(ends)
+			spantest.Check(t, ends, got, ok, a, b)
+			for _, c := range beside {
+				for _, constraint := range []string{ends + " " + c.Op + c.Version, c.Op + c.Version + ", " + ends} {
+					got, ok := allows(constraint)
+					spantest.Check(t, constraint, got, ok, a, b, c)
+				}
+			}
+		}
+	}
+}
+
+// TestAStabilityFlagMovesNoEnd puts every flag on every requirement, alone
+// and beside another. The one it does move, a <=, is not read.
+func TestAStabilityFlagMovesNoEnd(t *testing.T) {
+	for _, op := range composerOps {
+		for _, v := range composerVersions {
+			for _, beside := range []string{"", " <10", ",>=8.0", ", ^8.0@dev"} {
+				want, wantOK := allows(op.Text + v + beside)
+				if op.Text == "<=" {
+					want, wantOK = span.Span{}, false
+				}
+				for _, flag := range []string{"@dev", "@alpha", "@beta", "@RC", "@stable"} {
+					constraint := op.Text + v + flag + beside
+					if got, ok := allows(constraint); got != want || ok != wantOK {
+						t.Errorf("allows(%q) = %+v, %v; want %+v, %v", constraint, got, ok, want, wantOK)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestCaseSaysNothing holds that a constraint in capitals is the same one.
+func TestCaseSaysNothing(t *testing.T) {
+	for _, op := range composerOps {
+		for _, v := range composerVersions {
+			constraint := op.Text + v + " <10@rc"
+			want, wantOK := allows(constraint)
+			if got, ok := allows(strings.ToUpper(constraint)); got != want || ok != wantOK {
+				t.Errorf("allows(%q) = %+v, %v; want %+v, %v", strings.ToUpper(constraint), got, ok, want, wantOK)
+			}
+		}
+	}
+}
+
 // TestAllowsReadsNoUnion holds that a constraint closed on its own is not
-// read once it is one side of a union or a range of two ends, or carries a
-// stability flag or a branch.
+// read once it is one side of a union, or has a branch beside it.
 func TestAllowsReadsNoUnion(t *testing.T) {
-	closed := []string{"^7.4", "^8.0", "~8.1", "8.1.*", ">=8.0 <9.0", "1.0", "2.0"}
+	closed := []string{"^7.4", "^8.0", "~8.1", "8.1.*", ">=8.0 <9.0", "8.0 - 8.1", "1.0", "2.0"}
 	for _, a := range closed {
 		if _, ok := allows(a); !ok {
 			t.Errorf("allows(%q) is not read", a)
 		}
-		spelled := []string{a + "@dev", a + " dev-main"}
+		spelled := []string{a + " dev-main"}
 		for _, b := range closed {
-			for _, join := range []string{" || ", "||", "|", " | ", " - "} {
+			for _, join := range []string{" || ", "||", "|", " | "} {
 				spelled = append(spelled, a+join+b)
 			}
 		}
@@ -125,10 +186,25 @@ func TestAllowsReadsNoUnion(t *testing.T) {
 	}
 }
 
+// TestTrimWildcardTakesEveryWildcardOffTheEnd writes a line with wildcards
+// after it, and finds none where there is no line or no wildcard last.
+func TestTrimWildcardTakesEveryWildcardOffTheEnd(t *testing.T) {
+	for _, line := range []string{"8", "8.1", "8.1.2", "*", "x", "", "latest", "8.*.1", "8.x-dev"} {
+		if got, wild := trimWildcard(line); wild || got != line {
+			t.Errorf("trimWildcard(%q) = %q, %v; want it as it is", line, got, wild)
+		}
+		for _, end := range []string{".*", ".x", ".*.*", ".x.x", ".*.x"} {
+			if got, wild := trimWildcard(line + end); !wild || got != line {
+				t.Errorf("trimWildcard(%q) = %q, %v; want %q", line+end, got, wild, line)
+			}
+		}
+	}
+}
+
 // TestSplitTakesTheOperatorOffTheFront joins every operator and version,
 // with the v Composer allows and without it.
 func TestSplitTakesTheOperatorOffTheFront(t *testing.T) {
-	for _, op := range []string{"", "=", "!=", ">", ">=", "<", "<=", "^", "~"} {
+	for _, op := range []string{"", "=", "==", "!=", "<>", ">", ">=", "<", "<=", "^", "~"} {
 		for _, v := range []string{"8.0", "9", "8.1.*", "latest", ""} {
 			for _, written := range []string{v, "v" + v} {
 				if gotOp, gotV := split(op + written); gotOp != op || gotV != v {
@@ -177,7 +253,7 @@ var names = map[string]string{
 // constraints are ranges, and what is read in each. One that does not close
 // is set aside.
 var constraints = []struct{ text, from, below string }{
-	{"^8.0", "8.0", "9"}, {">=8.0 <9.0", "8.0", "9.0"}, {"8.1.*", "8.1", "8.2"},
+	{"^8.0", "8.0", "9"}, {">=8.0 <9.0", "8.0", "9.0"}, {"8.1.*", "8.1", "8.2"}, {"8.0 - 8.1", "8.0", "8.2"},
 	{"^7.4 || ^8.0", "", ""}, {">=7.4", "", ""}, {"dev-main", "", ""}, {"", "", ""},
 }
 
