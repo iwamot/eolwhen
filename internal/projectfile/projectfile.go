@@ -9,8 +9,8 @@
 // monikers are a vocabulary .NET defines, and the word in front of the
 // digits says which .NET. net6.0 is Microsoft .NET and net472 is the .NET
 // Framework, which are different products with different calendars, and the
-// dot is what tells them apart — the .0 in net5.0 was added precisely so
-// that the two could never be read as each other.
+// version is what tells them apart: 5 and above is Microsoft .NET, and the
+// .NET Framework stopped at 4.8.1.
 //
 // A moniker naming something else — netstandard, a Xamarin or UWP target —
 // is read as the declaration it is and looked up like any other. netstandard
@@ -24,11 +24,14 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/xmlfile"
 )
 
 // extensions are the ones a project file carries. Which of them it is says
@@ -131,6 +134,10 @@ func moniker(text string) (product, version, reason string) {
 	if i > 0 {
 		identifier, digits = name[:i], name[i:]
 	}
+	v := digits
+	if !strings.Contains(v, ".") {
+		v = spread(v)
+	}
 	switch {
 	case identifier != "net" && identifier != "netcoreapp":
 		// Anything else is looked up under the name it gave. A platform
@@ -142,23 +149,33 @@ func moniker(text string) (product, version, reason string) {
 		return identifier, digits, ""
 	case !numeric(digits):
 		return "", "", notAMoniker
-	// A dot is Microsoft .NET: net5.0 and above are spelled with one so that
-	// they can never be read as a .NET Framework, and netcoreapp is the same
-	// product under the name it had before. Bare digits are a .NET
-	// Framework, which stopped at 4.8.1 and will not gain another.
-	case identifier == "netcoreapp", strings.Contains(digits, "."):
-		return "dotnet", digits, ""
+	// NuGet reads net as Microsoft .NET from 5 up and as the .NET Framework
+	// below, with a dot in the version or without. netcoreapp is Microsoft
+	// .NET under the name it had before.
+	case identifier == "netcoreapp", major(v) >= 5:
+		return "dotnet", v, ""
 	default:
-		return "dotnetfx", framework(spread(digits)), ""
+		return "dotnetfx", framework(v), ""
 	}
+}
+
+// major is the number in front of the first dot of a version, which is made
+// of digits. One too long to be a number is past every release there is.
+func major(v string) int {
+	digits, _, _ := strings.Cut(v, ".")
+	n, err := strconv.Atoi(digits)
+	if err != nil {
+		return math.MaxInt
+	}
+	return n
 }
 
 // notAMoniker is what is said about a value that is not a target framework
 // at all, which is one complaint however many ways there are to write one.
 const notAMoniker = "is not a target framework moniker"
 
-// spread reads the digits of a .NET Framework moniker as the version they
-// stand for, one digit per segment: net48 is 4.8 and net472 is 4.7.2.
+// spread reads digits with no dot among them as the version they stand for,
+// one digit per segment: net48 is 4.8 and net472 is 4.7.2.
 func spread(digits string) string {
 	var b strings.Builder
 	for i, d := range digits {
@@ -212,9 +229,8 @@ type property struct {
 // where it says which build of another project to use rather than what this
 // one targets.
 func properties(data []byte) (out []property, skipped string) {
-	// A file Visual Studio wrote may start with a byte order mark, which is
-	// not markup and leaves the decoder with nothing it can read.
-	dec := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
+	data = xmlfile.UTF8(data)
+	dec := xmlfile.NewDecoder(data)
 	var stack []string
 	for {
 		t, err := dec.Token()

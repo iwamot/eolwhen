@@ -2,6 +2,7 @@ package projectfile
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,6 +64,19 @@ func TestSpreadPutsADotBetweenDigits(t *testing.T) {
 	}
 }
 
+func TestMajorIsTheNumberBeforeTheFirstDot(t *testing.T) {
+	for _, n := range []int{0, 1, 4, 5, 10, 48} {
+		for _, rest := range []string{"", ".0", ".9.1", "."} {
+			if got := major(strconv.Itoa(n) + rest); got != n {
+				t.Errorf("major(%d%s) = %d", n, rest, got)
+			}
+		}
+	}
+	if got := major(strings.Repeat("9", 40)); got <= 48 {
+		t.Errorf("major of a number past counting = %d", got)
+	}
+}
+
 func TestFrameworkChangesOneVersion(t *testing.T) {
 	for _, v := range []string{"3.5", "3.5.1", "3", "4.8", "13.5", "3.5-sp1", ""} {
 		want := v
@@ -90,7 +104,11 @@ const (
 // monikers are target frameworks with no platform behind them.
 var monikers = map[string]answer{
 	"net6.0": {"dotnet", "6.0", "", false}, "net10.0": {"dotnet", "10.0", "", false},
-	"netcoreapp3.1": {"dotnet", "3.1", "", false}, "netcoreapp2": {"dotnet", "2", "", false},
+	"netcoreapp3.1": {"dotnet", "3.1", "", false}, "netcoreapp2": {"dotnet", "2", "", false}, "netcoreapp21": {"dotnet", "2.1", "", false},
+	// NuGet tells the two products apart by the version, however it is written.
+	"net6": {"dotnet", "6", "", false}, "net60": {"dotnet", "6.0", "", false}, "net5.0": {"dotnet", "5.0", "", false},
+	"net4.8": {"dotnetfx", "4.8", "", false}, "net4.7.2": {"dotnetfx", "4.7.2", "", false}, "net3.5": {"dotnetfx", "3.5-sp1", "", false},
+	"net10": {"dotnetfx", "1.0", "", false},
 	"net48": {"dotnetfx", "4.8", "", false}, "net472": {"dotnetfx", "4.7.2", "", false}, "net40": {"dotnetfx", "4.0", "", false},
 	"net35":          {"dotnetfx", "3.5-sp1", "", false},
 	"netstandard2.0": {"netstandard", "2.0", "", false}, "uap10.0": {"uap", "10.0", "", false},
@@ -165,7 +183,7 @@ var blocks = []block{
 }
 
 // TestPropertiesAreThoseOfAPropertyGroup writes every block above every
-// other, with a byte order mark and without.
+// other, with a byte order mark, in another encoding, and in neither.
 func TestPropertiesAreThoseOfAPropertyGroup(t *testing.T) {
 	for _, a := range blocks {
 		for _, b := range blocks {
@@ -178,7 +196,7 @@ func TestPropertiesAreThoseOfAPropertyGroup(t *testing.T) {
 				p.line += 1 + strings.Count(a.text, "\n")
 				want = append(want, p)
 			}
-			for _, mark := range []string{"", "\xef\xbb\xbf"} {
+			for _, mark := range []string{"", "\xef\xbb\xbf", "<?xml version=\"1.0\" encoding=\"windows-1252\"?><!-- \xe9 -->"} {
 				body := mark + "<Project Sdk=\"Microsoft.NET.Sdk\">\n" + a.text + b.text + "</Project>\n"
 				if got, skipped := properties([]byte(body)); skipped != "" || !slices.Equal(got, want) {
 					t.Errorf("properties(%q) = %+v, %q; want %+v", body, got, skipped, want)
@@ -204,7 +222,6 @@ func TestPropertiesAreWholeOrNothing(t *testing.T) {
 	}
 	for _, broken := range []string{
 		"<Project></PropertyGroup>", "<Project><PropertyGroup><TargetFramework>a<x></TargetFramework></PropertyGroup></Project>",
-		"<?xml version=\"1.0\" encoding=\"windows-1252\"?>\n" + whole,
 	} {
 		if got, skipped := properties([]byte(broken)); got != nil || skipped != decl.NotXML {
 			t.Errorf("properties(%q) = %+v, %q; want %q alone", broken, got, skipped, decl.NotXML)
