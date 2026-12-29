@@ -40,8 +40,17 @@ func answered(status int, body []byte) (*Catalog, error) {
 	if status >= 500 {
 		return nil, fmt.Errorf("%s: HTTP %d; endoflife.date is failing, retry later", URL, status)
 	}
+	if status == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("%s: HTTP %d; too many requests, retry later", URL, status)
+	}
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("%s: unexpected HTTP %d; retry once, and if it persists the API has moved", URL, status)
 	}
-	return Decode(body)
+	// An OK that holds no catalog is most often a page from something in
+	// between, such as a proxy or a login page.
+	c, err := Decode(body)
+	if err != nil {
+		return nil, fmt.Errorf("%w; check the network, then retry", err)
+	}
+	return c, nil
 }
