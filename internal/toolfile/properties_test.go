@@ -105,6 +105,33 @@ func TestReadIsADeclarationOrTheReasonThereIsNone(t *testing.T) {
 	}
 }
 
+// TestVersionsOfReadsEveryShapeAVersionIsWrittenIn writes every pin alone, in
+// a table and in lists, and what is none of those shapes.
+func TestVersionsOfReadsEveryShapeAVersionIsWrittenIn(t *testing.T) {
+	shapes := map[string][]string{
+		"[]": {}, "20": nil, "true": nil, "{}": nil, "[1, 2]": nil, "[\"1\", 2]": nil,
+		"{ version = \"\" }": nil, "{ version = 20 }": nil, "{ os = [\"linux\"] }": nil,
+	}
+	for i, p := range pins {
+		one, other := "\""+p.text+"\"", pins[(i+1)%len(pins)].text
+		shapes[one] = []string{p.text}
+		shapes["["+one+"]"] = []string{p.text}
+		shapes["["+one+", \""+other+"\"]"] = []string{p.text, other}
+		shapes["{ version = "+one+" }"] = []string{p.text}
+		shapes["{ os = [\"linux\"], version = "+one+" }"] = []string{p.text}
+	}
+	for text, want := range shapes {
+		var doc struct{ Tool toml.Primitive }
+		md, err := toml.Decode("tool = "+text, &doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := versionsOf(md, doc.Tool); !slices.Equal(got, want) {
+			t.Errorf("versionsOf(%s) = %q; want %q", text, got, want)
+		}
+	}
+}
+
 // TestLineOfFindsTheKeysOfTheToolsTable writes a key in every spelling in the
 // table and around it. Only the table's own lines are looked through.
 func TestLineOfFindsTheKeysOfTheToolsTable(t *testing.T) {
