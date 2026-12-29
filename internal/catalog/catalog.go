@@ -60,8 +60,8 @@ func (r Release) EOL() (t time.Time, ok bool) {
 }
 
 // Identifier is a name upstream publishes for a product in somebody else's
-// namespace: a purl, a CPE, a repology name. The purls of type docker are
-// the ones this tool reads, because they say which image on Docker Hub is
+// namespace: a purl, a CPE, a repology name. The purls of type docker and
+// oci are what an image is looked up in, because they say which image is
 // which software — upstream's own answer to the question an image name
 // outside the official library cannot answer on its own.
 type Identifier struct {
@@ -106,7 +106,7 @@ type pkg struct {
 
 // packages lists every name this product is published under, as its purls
 // name them. A purl may carry a version or qualifiers after the name, and
-// neither is part of the name.
+// neither is part of the name, but for the registry an image is on.
 //
 // The name is percent-decoded, because a purl escapes what would otherwise
 // be punctuation of its own: @angular/core is pkg:npm/%40angular/core.
@@ -132,9 +132,33 @@ func (p Product) packages() []pkg {
 			continue
 		}
 		eco := strings.ToLower(ecosystem)
+		if eco == "docker" || eco == "oci" {
+			eco, decoded = "docker", repository(id.ID)+decoded
+		}
 		out = append(out, pkg{eco, normalized(eco, decoded)})
 	}
 	return out
+}
+
+// repository is where the image a purl names is, written as it goes before
+// the name in a FROM line: pkg:oci/deno?repository_url=ghcr.io/denoland is
+// ghcr.io/denoland/deno. It is empty where the purl names no registry, which
+// is how an image on Docker Hub is published.
+//
+// Upstream gives some of quay.io's as the page of the repository, which has
+// a /repository the image does not.
+func repository(purl string) string {
+	purl, _, _ = strings.Cut(purl, "#")
+	_, qualifiers, _ := strings.Cut(purl, "?")
+	values, err := url.ParseQuery(qualifiers)
+	if err != nil || values.Get("repository_url") == "" {
+		return ""
+	}
+	at := strings.TrimSuffix(values.Get("repository_url"), "/") + "/"
+	if rest, ok := strings.CutPrefix(at, "quay.io/repository/"); ok {
+		return "quay.io/" + rest
+	}
+	return at
 }
 
 // normalized is a package name as its registry compares one, which is what
@@ -333,10 +357,11 @@ func (c *Catalog) ByPackage(ecosystem, name string) (Product, bool) {
 	return c.products[i], true
 }
 
-// ByImage finds the product a Docker Hub repository holds, which is the same
+// ByImage finds the product an image repository holds, which is the same
 // question asked of the ecosystem an image comes from:
 // opensearchproject/opensearch is OpenSearch because upstream publishes
-// pkg:docker/opensearchproject/opensearch for it.
+// pkg:docker/opensearchproject/opensearch for it, and ghcr.io/denoland/deno
+// is Deno because it publishes pkg:oci/deno?repository_url=ghcr.io/denoland.
 //
 // This is the whole of what is known about a name outside the official
 // library. An image nobody published a purl for is one whose contents are

@@ -94,7 +94,35 @@ func identifiers() map[Identifier]*pkg {
 			out[Identifier{"purl", "pkg:" + name + rest}] = &p
 		}
 	}
+	images := map[string]string{
+		"docker/linuxserver/wireshark?repository_url=lscr.io":                   "lscr.io/linuxserver/wireshark",
+		"oci/deno?repository_url=ghcr.io/denoland":                              "ghcr.io/denoland/deno",
+		"oci/Deno?repository_url=ghcr.io/Denoland/":                             "ghcr.io/denoland/deno",
+		"oci/deno@sha256:ab?arch=amd64&repository_url=ghcr.io%2Fdenoland#src/x": "ghcr.io/denoland/deno",
+		"oci/argocd?repository_url=quay.io/argoproj":                            "quay.io/argoproj/argocd",
+		"oci/etcd?repository_url=quay.io/repository/coreos":                     "quay.io/coreos/etcd",
+		"oci/etcd?repository_url=example.com/repository/coreos":                 "example.com/repository/coreos/etcd",
+	}
+	for purl, name := range images {
+		out[Identifier{"purl", "pkg:" + purl}] = &pkg{"docker", name}
+	}
 	return out
+}
+
+func TestRepositoryIsWhatGoesBeforeAnImagesName(t *testing.T) {
+	for _, before := range []string{"pkg:oci/x", "pkg:oci/x@1.0", "x", ""} {
+		for _, after := range []string{"", "#src/x?repository_url=no.example"} {
+			for given, want := range map[string]string{
+				"": "", "?": "", "?arch=amd64": "", "?repository_url=": "", "?repository_url=%zz": "",
+				"?repository_url=ghcr.io": "ghcr.io/", "?repository_url=ghcr.io/a/b": "ghcr.io/a/b/", "?arch=amd64&repository_url=ghcr.io%2Fa/": "ghcr.io/a/",
+				"?repository_url=quay.io/a": "quay.io/a/", "?repository_url=quay.io/repository/a": "quay.io/a/",
+			} {
+				if got := repository(before + given + after); got != want {
+					t.Errorf("repository of %q = %q; want %q", before+given+after, got, want)
+				}
+			}
+		}
+	}
 }
 
 func TestPackagesAreTheNamesOfThePurls(t *testing.T) {
