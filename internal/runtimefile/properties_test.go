@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/python"
 )
 
 // file is one the package reads: the software it is about, and what its own
@@ -18,7 +19,7 @@ type file struct {
 }
 
 var files = []file{
-	{".python-version", "python", []string{"python-"}, false, nil},
+	{".python-version", "python", nil, false, python.Read},
 	{".nvmrc", "nodejs", []string{"node-", "nodejs-"}, true, nil},
 	{".node-version", "nodejs", []string{"node-", "nodejs-"}, false, nil},
 	{".ruby-version", "ruby", nil, false, engineOf},
@@ -246,7 +247,7 @@ func linesOf(f file) []line {
 	// word that is no version.
 	for _, p := range []string{"python-", "node-", "nodejs-", "ruby-", "php-", "go-", "terraform-", "iojs-"} {
 		text := p + "18.0.0"
-		if slices.Contains(f.prefixes, p) || (f.engine != nil && p == "ruby-") {
+		if slices.Contains(f.prefixes, p) || (f.engine != nil && p == f.product+"-") {
 			out = append(out, line{text: text, version: "18.0.0"}, line{text: p + "v18.0.0", version: "18.0.0"})
 		} else {
 			out = append(out, line{text: text, reason: bad})
@@ -270,7 +271,12 @@ func linesOf(f file) []line {
 		pair = line{text: "flavor=iojs"}
 	}
 	out = append(out, pair)
-	if f.engine != nil {
+	if f.product == "python" {
+		out = append(out,
+			line{text: "cpython@3.12.1", version: "3.12.1"}, line{text: "3.13t", version: "3.13"},
+			line{text: "pypy3.10-7.3.12", version: "3.10-7.3.12", product: "pypy"})
+	}
+	if f.product == "ruby" {
 		out = append(out,
 			line{text: "jruby-9.4.8.0", version: "9.4.8.0", product: "jruby"},
 			line{text: "truffleruby-24.1.0", version: "24.1.0", product: "truffleruby"},
@@ -318,9 +324,12 @@ func TestVersionLinesReadsEveryLine(t *testing.T) {
 						continue
 					}
 					body := " " + a.text + tail + "\n\n" + b.text
-					ds, us := versionLines(path, read, []byte(body))
-					if !slices.Equal(ds, wantDs) || !slices.Equal(us, wantUs) {
-						t.Errorf("versionLines(%q, %q) = %+v, %+v; want %+v, %+v", path, body, ds, us, wantDs, wantUs)
+					// A byte order mark in front is no part of the first line.
+					for _, body := range []string{body, "\ufeff" + body} {
+						ds, us := versionLines(path, read, []byte(body))
+						if !slices.Equal(ds, wantDs) || !slices.Equal(us, wantUs) {
+							t.Errorf("versionLines(%q, %q) = %+v, %+v; want %+v, %+v", path, body, ds, us, wantDs, wantUs)
+						}
 					}
 				}
 			}

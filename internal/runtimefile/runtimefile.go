@@ -5,8 +5,8 @@
 // The file name decides the product. .nvmrc can only be about Node.js, so
 // nothing here has to guess a product from the text it reads, and a version
 // that turns out to be a word rather than a number is reported rather than
-// guessed at. .ruby-version is the one file that may name another
-// implementation of its runtime, and it does so in words of a closed
+// guessed at. .ruby-version and .python-version may name another
+// implementation of their runtime, and they do so in words of a closed
 // vocabulary rather than in anything left to guess.
 //
 // That is what keeps .java-version out. A version manager writes 17 in it
@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/python"
 	"github.com/iwamot/eolwhen/internal/ruby"
 )
 
@@ -35,7 +36,8 @@ import (
 //
 // Engine reads which implementation a line is of, for a file that names
 // more than one: .ruby-version says jruby-9.4 as readily as ruby-3.3 or
-// 3.3, and JRuby has a calendar of its own.
+// 3.3, and JRuby has a calendar of its own. PyPy is the same to a
+// .python-version.
 type File struct {
 	Name     string
 	Product  string
@@ -46,7 +48,7 @@ type File struct {
 
 // Files lists each supported file, in the order they are looked for.
 var Files = []File{
-	{Name: ".python-version", Product: "python", Prefixes: []string{"python-"}},
+	{Name: ".python-version", Product: "python", Engine: python.Read},
 	{Name: ".nvmrc", Product: "nodejs", Prefixes: []string{"node-", "nodejs-"}, Settings: true},
 	{Name: ".node-version", Product: "nodejs", Prefixes: []string{"node-", "nodejs-"}},
 	{Name: ".ruby-version", Product: "ruby", Engine: ruby.Read},
@@ -94,10 +96,13 @@ func Extract(path string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 // name several at once, which pyenv uses to make more than one interpreter
 // available, so every line is kept, and a line that names a setting instead
 // is passed over where the file's syntax has them.
+//
+// A byte order mark is no part of the first line. nvm and mise take it off,
+// and Windows editors are what put it there.
 func versionLines(path string, f File, data []byte) ([]decl.Decl, []decl.Unreadable) {
 	var ds []decl.Decl
 	var us []decl.Unreadable
-	for i, raw := range strings.Split(string(data), "\n") {
+	for i, raw := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 		line := content(raw)
 		if line == "" || (f.Settings && setting(line)) {
 			continue

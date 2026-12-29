@@ -351,6 +351,8 @@ func TestInstallsNamesTheBuildOrSaysWhyNot(t *testing.T) {
 var used = map[string][]string{
 	"{uses: actions/setup-node@v4, with: {node-version: 20}}":                              {"node 20"},
 	"{with: {python-version: 3.10}, uses: actions/setup-python}":                           {"python 3.10"},
+	"{uses: actions/setup-python@v6, with: {python-version: 3.14t-dev}}":                   {"python 3.14"},
+	"{uses: actions/setup-python@v6, with: {python-version: pypy3.10}}":                    {"pypy 3.10"},
 	"{uses: ruby/setup-ruby@v1, with: {ruby-version: jruby-9.4}}":                          {"jruby 9.4"},
 	"{uses: actions/setup-java@v4, with: {java-version: 21, distribution: oracle}}":        {"oracle-jdk 21"},
 	"{uses: actions/setup-java@v4, with: {java-version: 21}}":                              nil,

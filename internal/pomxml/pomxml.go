@@ -12,8 +12,9 @@
 // version may be a property, and a property may be set in a parent POM this
 // file does not hold; a dependency may carry no version at all, the parent
 // deciding it. What is read is what the file settles on its own: a literal
-// version, and a property the project's own properties set. The rest names
-// no version here, and Maven is the one that resolves it.
+// version, and one written in terms of the project's own properties and
+// coordinates. The rest names no version here, and Maven is the one that
+// resolves it.
 package pomxml
 
 import (
@@ -21,6 +22,8 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
@@ -45,20 +48,21 @@ const inherited = "names no version here, so the POM it inherits from decides"
 // mid-edit not being a declaration that could not be read, and comes back as
 // the reason it was set aside, which --verbose and --json account for.
 func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) {
-	coords, props, skipped := parse(data)
+	p, skipped := parse(data)
 	if skipped != "" {
 		return nil, nil, skipped
 	}
 	var ds []decl.Decl
 	var us []decl.Unreadable
-	for _, c := range coords {
-		if c.group == "" || c.artifact == "" {
+	for _, c := range p.coords {
+		group, artifact := p.expand(c.group), p.expand(c.artifact)
+		if group == "" || artifact == "" {
 			// Maven needs both to name an artifact, and so does a purl.
 			continue
 		}
 		src := decl.Source{File: file, Line: c.line}
-		name := c.group + "/" + c.artifact
-		v, reason := resolve(c.version, props)
+		name := group + "/" + artifact
+		v, reason := resolve(p.expand(c.version))
 		if reason != "" {
 			// Each of these leaves the version to Maven on purpose, so
 			// there is nothing here to place and nothing to go and change.
@@ -77,21 +81,19 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) 
 	return ds, us, ""
 }
 
-// resolve reads the version a dependency asks for, standing a property in
-// for its value where this file sets one. reason is empty when the file
-// settles a version, and otherwise says which way it does not.
+// resolve reads the version a dependency asks for, its references already
+// standing for what this file sets. reason is empty when the file settles a
+// version, and otherwise says which way it does not.
 //
 // There are four ways, and they are not the same thing to read. A dependency
 // may carry no version, the parent deciding it. It may be written in terms
 // of a property this file does not settle, which a parent POM sets and this
 // does not hold. It may name a range, or ask for whatever is newest. Each
 // leaves the choice to Maven, which is a resolver this tool does not run.
-func resolve(version string, props map[string]string) (v, reason string) {
+func resolve(version string) (v, reason string) {
 	v = strings.TrimSpace(version)
-	if name, ok := property(v); ok {
-		if set, found := props[name]; found {
-			v = strings.TrimSpace(set)
-		}
+	if only := reOnly.FindStringSubmatch(v); only != nil {
+		return only[1], ""
 	}
 	switch {
 	case v == "":
@@ -108,19 +110,75 @@ func resolve(version string, props map[string]string) (v, reason string) {
 	return v, ""
 }
 
-// property reads a version written as a reference to one, which Maven
-// spells ${name}. A version carrying more than the reference is not one
-// this reads: what it works out to is Maven's to say.
-func property(v string) (string, bool) {
-	name, ok := strings.CutPrefix(v, "${")
-	if !ok {
-		return "", false
+// reOnly matches a range holding one version, which is how Maven writes that
+// it must be that one: [1.2] asks for 1.2 more firmly than 1.2 does.
+var reOnly = regexp.MustCompile(`^\[([^][(),{}\s]+)\]$`)
+
+// reReference matches a reference to a value, up to the first closing brace
+// as Maven reads one.
+var reReference = regexp.MustCompile(`\$\{([^}]*)\}`)
+
+// pom is what a POM says that its declarations are read from: the artifacts
+// it names, the properties it sets, and its own coordinates, by the names a
+// reference calls them.
+type pom struct {
+	coords []coord
+	props  map[string]string
+	own    map[string]string
+}
+
+// expand is a text with each reference this file settles standing for its
+// value, which may be written with references of its own. One it does not
+// settle stays as written, and so does one that comes back to itself, which
+// Maven refuses to build.
+func (p pom) expand(text string, within ...string) string {
+	return reReference.ReplaceAllStringFunc(text, func(ref string) string {
+		name := ref[len("${") : len(ref)-len("}")]
+		v, ok := p.value(name)
+		if !ok || slices.Contains(within, name) {
+			return ref
+		}
+		return p.expand(v, append(slices.Clone(within), name)...)
+	})
+}
+
+// value is what a reference stands for. A name under project., or pom. as it
+// was once written, is the project's own before it is a property; a name
+// with neither is a property first, and then the project's all the same.
+func (p pom) value(name string) (string, bool) {
+	for _, prefix := range []string{"project.", "pom."} {
+		if field, ok := strings.CutPrefix(name, prefix); ok {
+			if v, ok := p.own[field]; ok {
+				return v, true
+			}
+		}
 	}
-	name, rest, closed := strings.Cut(name, "}")
-	if !closed || rest != "" {
-		return "", false
+	if v, ok := p.props[name]; ok {
+		return v, true
 	}
-	return name, true
+	v, ok := p.own[name]
+	return v, ok
+}
+
+// coordinates is what the project's own fields come to: the ones it writes,
+// its parent's under parent., and its parent's group and version where it
+// writes none, since it inherits those.
+func coordinates(written map[string]string, parent coord) map[string]string {
+	own := map[string]string{}
+	set := func(name, v string) {
+		if v != "" {
+			own[name] = v
+		}
+	}
+	set("groupId", parent.group)
+	set("version", parent.version)
+	set("parent.groupId", parent.group)
+	set("parent.artifactId", parent.artifact)
+	set("parent.version", parent.version)
+	for name, v := range written {
+		set(name, v)
+	}
+	return own
 }
 
 // coord is one artifact a POM names: its group, its artifact, the version as
@@ -132,22 +190,28 @@ type coord struct {
 	line     int
 }
 
-// parse walks the document, gathering the artifacts it names and the
-// properties it sets. Both are needed before either can be read, a property
-// being allowed to sit after the dependency that uses it.
-func parse(data []byte) ([]coord, map[string]string, string) {
+// parse walks the document, gathering the artifacts it names, the
+// properties it sets and the coordinates it has. All are needed before any
+// can be read, a property being allowed to sit after the dependency that
+// uses it.
+//
+// Maven reads a character written by name, as &copy; is in a project's
+// description, whether or not the file says what the name stands for.
+func parse(data []byte) (pom, string) {
 	data = xmlfile.UTF8(data)
 	dec := xmlfile.NewDecoder(data)
+	dec.Entity = xml.HTMLEntity
 	var path []string
 	var coords []coord
-	props := map[string]string{}
+	var parent coord
+	props, written := map[string]string{}, map[string]string{}
 	for {
 		t, err := dec.Token()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return coords, props, ""
+				return pom{coords, props, coordinates(written, parent)}, ""
 			}
-			return nil, nil, decl.NotXML
+			return pom{}, decl.NotXML
 		}
 		switch t := t.(type) {
 		case xml.StartElement:
@@ -156,16 +220,23 @@ func parse(data []byte) ([]coord, map[string]string, string) {
 			case names(path):
 				c, ok := artifact(dec, data)
 				if !ok {
-					return nil, nil, decl.NotXML
+					return pom{}, decl.NotXML
 				}
 				coords = append(coords, c)
+				if len(path) == 2 {
+					parent = c
+				}
 				path = path[:len(path)-1]
-			case sets(path):
+			case sets(path), identifies(path):
 				v, ok := text(dec)
 				if !ok {
-					return nil, nil, decl.NotXML
+					return pom{}, decl.NotXML
 				}
-				props[t.Name.Local] = v
+				into := props
+				if len(path) == 2 {
+					into = written
+				}
+				into[t.Name.Local] = v
 				path = path[:len(path)-1]
 			}
 		case xml.EndElement:
@@ -202,6 +273,12 @@ func names(path []string) bool {
 // row is about.
 func sets(path []string) bool {
 	return len(path) == 3 && path[0] == "project" && path[1] == "properties"
+}
+
+// identifies reports whether the element just entered is one of the
+// project's own coordinates.
+func identifies(path []string) bool {
+	return len(path) == 2 && path[0] == "project" && slices.Contains([]string{"groupId", "artifactId", "version"}, path[1])
 }
 
 // artifact reads the group, artifact and version of the element just

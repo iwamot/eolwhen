@@ -16,6 +16,7 @@ import (
 
 	"github.com/iwamot/eolwhen/internal/decl"
 	"github.com/iwamot/eolwhen/internal/image"
+	"github.com/iwamot/eolwhen/internal/python"
 	"github.com/iwamot/eolwhen/internal/ruby"
 	"github.com/iwamot/eolwhen/internal/yamlfile"
 )
@@ -34,10 +35,10 @@ const Runners = "github-actions-runner-images"
 // the version, and Names carries where to read the software rather than
 // Product carrying it.
 //
-// Another names its software in the version itself. setup-ruby installs
+// Two others name their software in the version itself. setup-ruby installs
 // JRuby and TruffleRuby as readily as Ruby, written jruby-9.4 where Ruby is
-// 3.3, so Engine reads which implementation a version is of before the
-// version is read.
+// 3.3, and setup-python installs PyPy and GraalPy, so Engine reads which
+// implementation a version is of before the version is read.
 var setups = map[string]struct {
 	Input   string
 	Product string
@@ -45,7 +46,7 @@ var setups = map[string]struct {
 	Engine  engineOf
 }{
 	"actions/setup-node":     {Input: "node-version", Product: "node"},
-	"actions/setup-python":   {Input: "python-version", Product: "python"},
+	"actions/setup-python":   {Input: "python-version", Product: "python", Engine: python.Read},
 	"actions/setup-go":       {Input: "go-version", Product: "go"},
 	"actions/setup-dotnet":   {Input: "dotnet-version", Product: "dotnet"},
 	"actions/setup-java":     {Input: "java-version", Names: "distribution"},
