@@ -158,12 +158,16 @@ func TestLineIsWhereTheValueIsWritten(t *testing.T) {
 	}
 }
 
-func TestKeyIsLowercasedAndTrimmed(t *testing.T) {
+func TestKeyIsTheNameAloneLowercasedAndTrimmed(t *testing.T) {
 	for _, name := range []string{"key", "Key", "KEY", "runs-on", "3.10"} {
 		for _, written := range []string{name, "'" + name + "'", "\" " + name + " \""} {
-			v := read(t, written+": 1").body.(*ast.MappingNode).Values[0]
-			if got, want := key(v), strings.ToLower(name); got != want {
-				t.Errorf("key(%q) = %q; want %q", written, got, want)
+			for _, mark := range []string{"", "&a ", "!!str ", "&a !!str ", "!v &a "} {
+				for _, text := range []string{mark + written + ": 1", "? " + mark + written + "\n: 1"} {
+					v := read(t, text).body.(*ast.MappingNode).Values[0]
+					if got, want := key(v), strings.ToLower(name); got != want {
+						t.Errorf("key of %q = %q; want %q", text, got, want)
+					}
+				}
 			}
 		}
 	}
