@@ -379,7 +379,9 @@ func TestDecodeRefusesWhatIsNoCatalog(t *testing.T) {
 }
 
 // TestAnsweredReadsOnlyAnOK gives every status a body that is a catalog and
-// one that is not. Only an OK is read, and the rest say whose turn it is.
+// one that is not. Only an OK is read, and every error says what to do next: a
+// 429 and a failing server pass with time, and an OK that is no catalog came
+// from something on the way.
 func TestAnsweredReadsOnlyAnOK(t *testing.T) {
 	const whole = `{"result":[{"name":"python"}]}`
 	for status := 100; status < 600; status++ {
@@ -399,7 +401,8 @@ func TestAnsweredReadsOnlyAnOK(t *testing.T) {
 			if status != 200 && !strings.Contains(said, fmt.Sprintf("HTTP %d;", status)) {
 				t.Errorf("answered(%d) = %q; want the status in it", status, said)
 			}
-			if strings.Contains(said, "retry later") != (status >= 500) || strings.Contains(said, "retry once") != (status < 500 && status != 200) {
+			later := status == 429 || status >= 500
+			if strings.Contains(said, "retry later") != later || strings.Contains(said, "retry once") != (!later && status != 200) || strings.Contains(said, "check the network, then retry") != (status == 200) {
 				t.Errorf("answered(%d) = %q", status, said)
 			}
 		}
