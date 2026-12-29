@@ -186,9 +186,12 @@ func blocks() []block {
 }
 
 // TestParseGathersArtifactsAndProperties writes every block above every
-// other, with a byte order mark and without.
+// other, with a byte order mark, in another encoding, and in neither.
 func TestParseGathersArtifactsAndProperties(t *testing.T) {
-	const top = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n"
+	const (
+		utf8Top  = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n"
+		latinTop = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<project><!-- \xe9 -->\n"
+	)
 	for _, a := range blocks() {
 		for _, b := range blocks() {
 			var want []coord
@@ -204,8 +207,8 @@ func TestParseGathersArtifactsAndProperties(t *testing.T) {
 			props := map[string]string{}
 			maps.Copy(props, a.props)
 			maps.Copy(props, b.props)
-			for _, mark := range []string{"", "\xef\xbb\xbf"} {
-				body := mark + top + a.text + b.text + "</project>\n"
+			for _, top := range []string{utf8Top, "\xef\xbb\xbf" + utf8Top, latinTop} {
+				body := top + a.text + b.text + "</project>\n"
 				coords, got, skipped := parse([]byte(body))
 				if skipped != "" || !slices.Equal(coords, want) || !maps.Equal(got, props) {
 					t.Errorf("parse(%q) = %+v, %q, %q; want %+v, %q", body, coords, got, skipped, want, props)

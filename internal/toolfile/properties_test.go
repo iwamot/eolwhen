@@ -44,12 +44,15 @@ func keys() []key {
 }
 
 // TestBackendReadsTheRegistryOffTheFront covers every backend there is with
-// names that hold colons, slashes and signs of their own.
+// names that hold colons, slashes and signs of their own, and with options
+// after the name.
 func TestBackendReadsTheRegistryOffTheFront(t *testing.T) {
 	for _, k := range keys() {
-		ecosystem, name, ok := backend(k.text)
-		if ecosystem != k.ecosystem || name != k.product || ok != (k.product != "") {
-			t.Errorf("backend(%q) = %q, %q, %v; want %q, %q", k.text, ecosystem, name, ok, k.ecosystem, k.product)
+		for _, options := range []string{"", "[exe=rg]", "[tags=a:b,exe=x]"} {
+			ecosystem, name, ok := backend(k.text + options)
+			if ecosystem != k.ecosystem || name != k.product || ok != (k.product != "") {
+				t.Errorf("backend(%q) = %q, %q, %v; want %q, %q", k.text+options, ecosystem, name, ok, k.ecosystem, k.product)
+			}
 		}
 	}
 }
@@ -105,29 +108,61 @@ func TestReadIsADeclarationOrTheReasonThereIsNone(t *testing.T) {
 	}
 }
 
-// TestVersionsOfReadsEveryShapeAVersionIsWrittenIn writes every pin alone, in
-// a table and in lists, and what is none of those shapes.
-func TestVersionsOfReadsEveryShapeAVersionIsWrittenIn(t *testing.T) {
-	shapes := map[string][]string{
-		"[]": {}, "20": nil, "true": nil, "{}": nil, "[1, 2]": nil, "[\"1\", 2]": nil,
-		"{ version = \"\" }": nil, "{ version = 20 }": nil, "{ os = [\"linux\"] }": nil,
+// decode reads one TOML value.
+func decode(t *testing.T, text string) (toml.MetaData, toml.Primitive) {
+	t.Helper()
+	var doc struct{ Tool toml.Primitive }
+	md, err := toml.Decode("tool = "+text, &doc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, p := range pins {
-		one, other := "\""+p.text+"\"", pins[(i+1)%len(pins)].text
-		shapes[one] = []string{p.text}
-		shapes["["+one+"]"] = []string{p.text}
-		shapes["["+one+", \""+other+"\"]"] = []string{p.text, other}
-		shapes["{ version = "+one+" }"] = []string{p.text}
-		shapes["{ os = [\"linux\"], version = "+one+" }"] = []string{p.text}
+	return md, doc.Tool
+}
+
+// singles are the ways one version is written, and what mise takes each as.
+func singles() map[string]string {
+	out := map[string]string{
+		"20": "", "true": "", "{}": "", "[]": "", "[\"20\"]": "", "\"\"": "",
+		"{ version = \"\" }": "", "{ version = 20 }": "", "{ os = [\"linux\"] }": "",
 	}
-	for text, want := range shapes {
-		var doc struct{ Tool toml.Primitive }
-		md, err := toml.Decode("tool = "+text, &doc)
-		if err != nil {
-			t.Fatal(err)
+	for _, p := range pins {
+		one := "\"" + p.text + "\""
+		out[one] = p.text
+		out["{ version = "+one+" }"] = p.text
+		out["{ os = [\"linux\"], version = "+one+" }"] = p.text
+		for _, word := range []string{"prefix", "ref", "path"} {
+			out["{ "+word+" = "+one+" }"] = word + ":" + p.text
 		}
-		if got := versionsOf(md, doc.Tool); !slices.Equal(got, want) {
-			t.Errorf("versionsOf(%s) = %q; want %q", text, got, want)
+	}
+	return out
+}
+
+func TestVersionOfReadsAStringOrATable(t *testing.T) {
+	for text, want := range singles() {
+		if md, p := decode(t, text); versionOf(md, p) != want {
+			t.Errorf("versionOf(%s) = %q; want %q", text, versionOf(md, p), want)
+		}
+	}
+}
+
+// TestVersionsOfReadsOneOrAList writes every single alone and in lists with
+// every other.
+func TestVersionsOfReadsOneOrAList(t *testing.T) {
+	check := func(text string, versions ...string) {
+		t.Helper()
+		want := slices.DeleteFunc(versions, func(v string) bool { return v == "" })
+		if md, p := decode(t, text); !slices.Equal(versionsOf(md, p), want) {
+			t.Errorf("versionsOf(%s) = %q; want %q", text, versionsOf(md, p), want)
+		}
+	}
+	check("[]")
+	for a, first := range singles() {
+		if !strings.HasPrefix(a, "[") {
+			check(a, first)
+		}
+		check("["+a+"]", first)
+		for b, second := range singles() {
+			check("["+a+", "+b+"]", first, second)
 		}
 	}
 }
@@ -138,8 +173,9 @@ func TestLineOfFindsTheKeysOfTheToolsTable(t *testing.T) {
 	for _, before := range []string{"", "\n", "node = \"1\"\n", "[settings]\nnode = \"1\"\n"} {
 		for _, name := range []string{"node", "npm:@types/node"} {
 			for _, written := range []string{name, "\"" + name + "\"", "'" + name + "'", "\t" + name} {
-				for _, equals := range []string{"=", " = "} {
-					body := before + "[tools]\n\n" + written + equals + "\"20\"\nbun = \"1\"\nno key\n= 1\n[env]\n" + written + equals + "\"x\"\n"
+				for i, equals := range []string{"=", " = "} {
+					header := []string{"[tools]", "  [tools]  # what we use"}[i]
+					body := before + header + "\n\n" + written + equals + "\"20\"\nbun = \"1\"\nno key\n= 1\n[env]\n" + written + equals + "\"x\"\n"
 					at := strings.Count(before, "\n")
 					want := map[string]int{name: at + 3, "bun": at + 4}
 					if got := lineOf([]byte(body)); !maps.Equal(got, want) {
@@ -244,6 +280,7 @@ var shapes = []struct {
 	{func(a, _ pin) string { return `'` + a.text + `' # "9.9"` }, 1},
 	{func(a, b pin) string { return `["` + a.text + `", "` + b.text + `"]` }, 2},
 	{func(a, _ pin) string { return `{ version = "` + a.text + `", virtualenv = ".venv" }` }, 1},
+	{func(a, b pin) string { return `[{ version = "` + a.text + `", os = ["linux"] }, "` + b.text + `"]` }, 2},
 	{func(pin, pin) string { return `[]` }, 0},
 	{func(pin, pin) string { return `127` }, 0},
 	{func(pin, pin) string { return `{ virtualenv = ".venv" }` }, 0},

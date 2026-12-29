@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/xmlfile"
 )
 
 // Ecosystem is the purl type a Maven artifact belongs to.
@@ -135,7 +136,8 @@ type coord struct {
 // properties it sets. Both are needed before either can be read, a property
 // being allowed to sit after the dependency that uses it.
 func parse(data []byte) ([]coord, map[string]string, string) {
-	dec := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
+	data = xmlfile.UTF8(data)
+	dec := xmlfile.NewDecoder(data)
 	var path []string
 	var coords []coord
 	props := map[string]string{}

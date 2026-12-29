@@ -81,24 +81,55 @@ func miseToml(path string, data []byte) ([]decl.Decl, []decl.Unreadable, string)
 	return ds, us, ""
 }
 
-// versionsOf reads the shapes a mise tool version takes: one string, a list
-// of them, or a table with the version among its options.
+// versionsOf reads the shapes a mise tool version takes: one version, or a
+// list of them.
 func versionsOf(md toml.MetaData, p toml.Primitive) []string {
-	var one string
-	if err := md.PrimitiveDecode(p, &one); err == nil {
+	if one := versionOf(md, p); one != "" {
 		return []string{one}
 	}
-	var many []string
-	if err := md.PrimitiveDecode(p, &many); err == nil {
-		return many
+	var many []toml.Primitive
+	if err := md.PrimitiveDecode(p, &many); err != nil {
+		return nil
+	}
+	var out []string
+	for _, each := range many {
+		if one := versionOf(md, each); one != "" {
+			out = append(out, one)
+		}
+	}
+	return out
+}
+
+// versionOf reads one version: a string, or a table with the version among
+// its options. A table may say prefix, ref or path in place of version,
+// which mise takes as the same word in front of a colon. It is empty for
+// what is neither.
+func versionOf(md toml.MetaData, p toml.Primitive) string {
+	var one string
+	if err := md.PrimitiveDecode(p, &one); err == nil {
+		return one
 	}
 	var table struct {
 		Version string `toml:"version"`
+		Prefix  string `toml:"prefix"`
+		Ref     string `toml:"ref"`
+		Path    string `toml:"path"`
 	}
-	if err := md.PrimitiveDecode(p, &table); err == nil && table.Version != "" {
-		return []string{table.Version}
+	if err := md.PrimitiveDecode(p, &table); err != nil {
+		return ""
 	}
-	return nil
+	switch {
+	case table.Version != "":
+		return table.Version
+	case table.Prefix != "":
+		return "prefix:" + table.Prefix
+	case table.Ref != "":
+		return "ref:" + table.Ref
+	case table.Path != "":
+		return "path:" + table.Path
+	default:
+		return ""
+	}
 }
 
 // toolVersions reads asdf's format: one tool and its versions per line.
@@ -155,9 +186,13 @@ var backends = map[string]string{
 
 // backend reads a tool list key: the registry its name belongs to, and the
 // name. A key with no backend names a tool, whose identity the name settles
-// on its own. ok is false for a backend with no registry to read from, and
-// for one with no name after it.
+// on its own. Options may follow the name in brackets, and are no part of
+// it. ok is false for a backend with no registry to read from, and for one
+// with no name after it.
 func backend(key string) (ecosystem, name string, ok bool) {
+	if strings.HasSuffix(key, "]") {
+		key, _, _ = strings.Cut(key, "[")
+	}
 	prefix, rest, found := strings.Cut(key, ":")
 	if !found {
 		return "", key, true
@@ -221,7 +256,8 @@ func lineOf(data []byte) map[string]int {
 	for i, raw := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(raw)
 		if strings.HasPrefix(line, "[") {
-			inTools = line == "[tools]"
+			header, _, _ := strings.Cut(line, "#")
+			inTools = strings.TrimSpace(header) == "[tools]"
 			continue
 		}
 		if !inTools {
