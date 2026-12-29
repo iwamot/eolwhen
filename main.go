@@ -357,6 +357,35 @@ func complaint(u repeated) string {
 	return line
 }
 
+// infoText is what the options that ask about eolwhen itself print, or ""
+// when none was given. One is answered per call: the help before the
+// version, and the version before the instructions.
+func infoText(a cliArgs, version string) string {
+	switch {
+	case a.showHelp:
+		return helpText
+	case a.showVersion:
+		return version + "\n"
+	case a.showInstructions:
+		return instructionsText
+	}
+	return ""
+}
+
+// refusal is why a path cannot be read as a directory, or "" when it can,
+// given what asking the filesystem about it answered.
+func refusal(dir string, info fs.FileInfo, err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return dir + " does not exist; give a directory to read"
+	case err != nil:
+		return err.Error()
+	case !info.IsDir():
+		return dir + " is not a directory; eolwhen reads a directory, not a file"
+	}
+	return ""
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -367,30 +396,14 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "eolwhen:", err)
 		return exitUsage
 	}
-	switch {
-	case a.showHelp:
-		fmt.Fprint(stdout, helpText)
-		return exitNone
-	case a.showVersion:
-		info, _ := debug.ReadBuildInfo()
-		fmt.Fprintln(stdout, resolveVersion(version, info))
-		return exitNone
-	case a.showInstructions:
-		fmt.Fprint(stdout, instructionsText)
+	build, _ := debug.ReadBuildInfo()
+	if text := infoText(a, resolveVersion(version, build)); text != "" {
+		fmt.Fprint(stdout, text)
 		return exitNone
 	}
-
 	info, err := os.Stat(a.dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(stderr, "eolwhen: %s does not exist; give a directory to read\n", a.dir)
-		return exitUsage
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "eolwhen: %v\n", err)
-		return exitUsage
-	}
-	if !info.IsDir() {
-		fmt.Fprintf(stderr, "eolwhen: %s is not a directory; eolwhen reads a directory, not a file\n", a.dir)
+	if reason := refusal(a.dir, info, err); reason != "" {
+		fmt.Fprintln(stderr, "eolwhen:", reason)
 		return exitUsage
 	}
 

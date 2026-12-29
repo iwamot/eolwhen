@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/iwamot/eolwhen/internal/decl"
@@ -93,6 +95,45 @@ func TestParseArgsRefusesTheFirstMistake(t *testing.T) {
 			if got != (cliArgs{}) || err == nil || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("parseArgs(%q) = %+v, %v; want %q", argv, got, err, want)
 			}
+		}
+	}
+}
+
+// TestInfoTextAnswersForOneOption gives every command.
+func TestInfoTextAnswersForOneOption(t *testing.T) {
+	for line, a := range commands() {
+		want := ""
+		for _, o := range []struct {
+			asked bool
+			text  string
+		}{{a.showInstructions, instructionsText}, {a.showVersion, "1.2.3\n"}, {a.showHelp, helpText}} {
+			if o.asked {
+				want = o.text
+			}
+		}
+		if got := infoText(a, "1.2.3"); got != want {
+			t.Errorf("infoText of %q is %.20q; want %.20q", line, got, want)
+		}
+	}
+}
+
+// TestRefusalSaysWhyAPathIsNoDirectory answers for a path with a directory, a
+// file and each error, bare and as os.Stat wraps it.
+func TestRefusalSaysWhyAPathIsNoDirectory(t *testing.T) {
+	files := fstest.MapFS{"app/go.mod": {}}
+	for _, dir := range []string{".", "../x", "a b"} {
+		for path, want := range map[string]string{
+			"app": "", "app/go.mod": dir + " is not a directory; eolwhen reads a directory, not a file",
+			"none": dir + " does not exist; give a directory to read",
+		} {
+			info, err := files.Stat(path)
+			if got := refusal(dir, info, err); got != want {
+				t.Errorf("refusal(%q) of %s = %q; want %q", dir, path, got, want)
+			}
+		}
+		denied := &fs.PathError{Op: "stat", Path: dir, Err: fs.ErrPermission}
+		if got := refusal(dir, nil, denied); got != denied.Error() {
+			t.Errorf("refusal(%q) = %q; want %q", dir, got, denied)
 		}
 	}
 }
