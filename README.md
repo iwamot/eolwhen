@@ -53,7 +53,7 @@ Or download a prebuilt binary from the [Releases page](https://github.com/iwamot
 | `.terraform-version` | Terraform |
 | `mise.toml`, `.mise.toml`, `.tool-versions` | each tool listed under a bare name, and each package a `mise.toml` key names through a backend |
 | `Dockerfile`, `Dockerfile.*`, `*.Dockerfile`, `*.dockerfile`, `Containerfile`, `Containerfile.*` | whatever each `FROM` names — an official image, or any image endoflife.date publishes a purl for — and the distribution its tag was built on |
-| `compose*.yml`, `docker-compose*.yml` (and `.yaml`) | the same, for each service's `image:`, unless the service has a `build:` and the image is what it builds |
+| `compose*.yml`, `docker-compose*.yml` (and `.yaml`), where what the `*` stands for does not start with a letter: `docker-compose-dev.yml` is one and `composer.yml` is not | the same, for each service's `image:`, unless the service has a `build:` and the image is what it builds |
 | `Gemfile`, `gems.rb` | each `gem` whose name endoflife.date publishes as a gem — the framework the application sits on, not the libraries around it |
 | `composer.json` | each package in `require` and `require-dev` whose name endoflife.date publishes, and the `php` the project runs on |
 | `package.json` | each package in `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies` whose name endoflife.date publishes, the `packageManager` the project is run with, and what `engines` asks of the host |

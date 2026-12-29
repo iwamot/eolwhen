@@ -6,29 +6,23 @@
 package compose
 
 import (
-	"strings"
+	"regexp"
 
 	"github.com/iwamot/eolwhen/internal/decl"
 	"github.com/iwamot/eolwhen/internal/image"
 	"github.com/iwamot/eolwhen/internal/yamlfile"
 )
 
-// Matches reports whether a file name is a Compose file, in either the
-// current spelling or the older one, and with or without the profile suffix
-// an override file carries.
-func Matches(name string) bool {
-	for _, ext := range []string{".yml", ".yaml"} {
-		base, ok := strings.CutSuffix(name, ext)
-		if !ok {
-			continue
-		}
-		stem, _, _ := strings.Cut(base, ".")
-		if stem == "compose" || stem == "docker-compose" {
-			return true
-		}
-	}
-	return false
-}
+// reName is a Compose file's name, in either the current spelling or the
+// older one, with whatever an override file or a second set of services adds
+// to it: compose.override.yml, docker-compose-dev.yml, compose2.yaml. Docker
+// looks for the plain names and .override, and any other is handed to it by
+// name, so there is no rule for how the addition is set off. A letter next
+// to the name makes another word of it: composer.yml is about Composer.
+var reName = regexp.MustCompile(`^(?:docker-)?compose(?:[^A-Za-z].*)?\.ya?ml$`)
+
+// Matches reports whether a file name is a Compose file.
+func Matches(name string) bool { return reName.MatchString(name) }
 
 // Extract reads the image of every service.
 //
