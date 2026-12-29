@@ -140,7 +140,7 @@ Each package in `require` and `require-dev` is read. One line is not a package a
 
 ### package.json
 
-Each package in `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies` is read. A `package.json` also writes a line of versions as `16.x` or `3.4.*`, which names a cycle as squarely as a caret does. What it leaves for the lockfile is read as that: a union (`^7 || ^8`), a hyphen range, a floor with no ceiling, an alias (`npm:lodash-es@^4`), a `workspace:` or `file:` or repository requirement, and a dist-tag such as `latest`.
+Each package in `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies` is read. A `package.json` also writes a line of versions as `16.x` or `3.4.*`, which names a cycle as squarely as a caret does, and a range as two ends with a dash between them (`18 - 20`), which holds both. What it leaves for the lockfile is read as that: a union (`^7 || ^8`), a floor with no ceiling, an alias (`npm:lodash-es@^4`), a `workspace:` or `file:` or repository requirement, and a dist-tag such as `latest`.
 
 `packageManager` names the package manager the project is run with and the exact version of it, which is what corepack installs, so it declares a tool the way a `mise.toml` entry does. The field's rule is one exact version, so a range or a `latest` there is a line to go and look at rather than one a resolver settles.
 
