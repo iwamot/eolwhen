@@ -209,6 +209,37 @@ func TestProductByCodenameIsTheFirstOfTheTag(t *testing.T) {
 	}
 }
 
+// TestWithCodenamesNamesTheLinesOfNode holds the names to the ones Node.js
+// publishes, and that no other product is given one, nor a cycle that has a
+// name or is no long-term line.
+func TestWithCodenamesNamesTheLinesOfNode(t *testing.T) {
+	names := map[string]string{
+		"26": "Lithium", "24": "Krypton", "22": "Jod", "20": "Iron", "18": "Hydrogen", "16": "Gallium", "14": "Fermium",
+		"12": "Erbium", "10": "Dubnium", "8": "Carbon", "6": "Boron", "4": "Argon", "25": "", "19": "", "0.12": "", "": "",
+	}
+	for cycle, name := range names {
+		for _, published := range []string{"", "Other"} {
+			for _, product := range []string{"nodejs", "ruby", "node", ""} {
+				given := []Release{{Name: cycle, Codename: published, EOLFrom: "2030-01-01"}, {Name: "7"}}
+				want := slices.Clone(given)
+				if product == "nodejs" && published == "" {
+					want[0].Codename = name
+				}
+				before := slices.Clone(given)
+				if got := withCodenames(product, given); !slices.Equal(got, want) {
+					t.Errorf("withCodenames(%q, %v) = %v; want %v", product, before, got, want)
+				}
+				if !slices.Equal(given, before) {
+					t.Errorf("withCodenames changed %v to %v", before, given)
+				}
+			}
+		}
+	}
+	if got := withCodenames("nodejs", nil); got != nil {
+		t.Errorf("withCodenames of no cycles = %v", got)
+	}
+}
+
 func TestNumberedIsAnyCycleThatStartsWithADigit(t *testing.T) {
 	names := []string{"", "macos-15", "v1", "1.29", "0", "9x", ".5"}
 	for _, a := range names {

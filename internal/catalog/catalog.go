@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -228,6 +229,31 @@ func (p Product) Release(cycle string) Release {
 	return Release{}
 }
 
+// nodeCodenames are the names Node.js gives its long-term lines, which nvm
+// takes as lts/hydrogen and the official image as node:hydrogen. Upstream
+// leaves the codename of every Node.js cycle empty, so they are the ones
+// nodejs.org/dist/index.json has. A line named after this list was written
+// goes unread until it is added.
+var nodeCodenames = map[string]string{
+	"4": "Argon", "6": "Boron", "8": "Carbon", "10": "Dubnium", "12": "Erbium", "14": "Fermium",
+	"16": "Gallium", "18": "Hydrogen", "20": "Iron", "22": "Jod", "24": "Krypton", "26": "Lithium",
+}
+
+// withCodenames is the cycles of a product with the codenames Node.js gives
+// its own, one upstream does publish being left as it is.
+func withCodenames(product string, releases []Release) []Release {
+	if product != "nodejs" {
+		return releases
+	}
+	out := slices.Clone(releases)
+	for i, r := range out {
+		if r.Codename == "" {
+			out[i].Codename = nodeCodenames[r.Name]
+		}
+	}
+	return out
+}
+
 // Catalog is the decoded document, indexed by every name a product answers
 // to and by every codename its cycles carry.
 type Catalog struct {
@@ -258,6 +284,9 @@ func Decode(data []byte) (*Catalog, error) {
 	}
 	if len(doc.Result) == 0 {
 		return nil, fmt.Errorf("the endoflife.date catalog came back with no products")
+	}
+	for i, p := range doc.Result {
+		doc.Result[i].Releases = withCodenames(p.Name, p.Releases)
 	}
 	c := &Catalog{
 		products:   doc.Result,
