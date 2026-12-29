@@ -34,6 +34,19 @@ var (
 	runners = catalog.Product{Name: "runners", Releases: []catalog.Release{{Name: "macos-15", EOLFrom: "2028-06-01"}, {Name: "windows-2025", EOLFrom: "2029-07-01"}}}
 )
 
+// The distributions images are built on, beside software that names its
+// releases in words of its own and in some of theirs.
+var (
+	debian = catalog.Product{Name: "debian", Links: catalog.Links{HTML: "https://endoflife.date/debian"}, Releases: []catalog.Release{
+		{Name: "12", Codename: "Bookworm", EOLFrom: "2028-06-01"}, {Name: "8", Codename: "Jessie", EOLFrom: "2020-07-01"},
+	}}
+	ubuntu   = catalog.Product{Name: "ubuntu", Releases: []catalog.Release{{Name: "24.04", Codename: "Noble Numbat"}, {Name: "16.04", Codename: "Xenial Xerus", IsEOL: true}}}
+	opnsense = catalog.Product{Name: "opnsense", Releases: []catalog.Release{
+		{Name: "23.7", Codename: "Noble Newt", EOLFrom: "2024-01-01"}, {Name: "17.7", Codename: "Free Fox", EOLFrom: "2018-01-01"},
+		{Name: "26.7", Codename: "Xenial Xenops"}, {Name: "1", Codename: "Jessie", EOLFrom: "2020-06-01"},
+	}}
+)
+
 // numbers are the segments of a version, padded with zeros.
 func numbers(v string) [3]int {
 	var out [3]int
@@ -271,7 +284,7 @@ func TestNamedTellsTheNameFromAnAlias(t *testing.T) {
 // load is a catalog of the products, by the only way there is to make one.
 func load(t *testing.T) *catalog.Catalog {
 	t.Helper()
-	data, err := json.Marshal(map[string]any{"result": []catalog.Product{rails, fresh, runners}})
+	data, err := json.Marshal(map[string]any{"result": []catalog.Product{opnsense, rails, fresh, runners, debian, ubuntu}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,9 +354,17 @@ func lines() []line {
 		{d: &decl.Decl{Product: "ror", Version: "oak"}, want: row("6.1", "oak", "alias", "cycle", on(2024, 2), newer[2:])},
 		{d: &decl.Decl{Product: "acme/rails", Version: "3.2"}, want: row("<4.2", "3.2", "image", "predates", on(2017, 4), newer)},
 		{d: &decl.Decl{Ecosystem: "gem", Product: "rails", Version: "~> 6.1.0", Allows: range61}, want: row("6.1", "~> 6.1.0", "package", "cycle", on(2024, 2), newer[2:])},
-		{d: &decl.Decl{Version: "oak"}, want: row("6.1", "oak", "codename", "cycle", on(2024, 2), newer[2:])},
-		// A word no release goes by was a build variant.
+		{d: &decl.Decl{Version: "jessie"}, want: Result{Findings: []timeline.Finding{{
+			Product: "debian", Cycle: "8", Version: "jessie", Matched: "codename", Dated: "cycle", Page: "https://endoflife.date/debian",
+			EOL: on(2020, 7), Later: []timeline.Successor{{Cycle: "12", EOL: on(2028, 6), Dated: true}},
+		}}}},
+		{d: &decl.Decl{Version: "noble"}, want: Result{Undated: []timeline.Undated{{Product: "ubuntu", Cycle: "24.04"}}}},
+		{d: &decl.Decl{Version: "xenial"}, want: Result{Ended: []timeline.Undated{{Product: "ubuntu", Cycle: "16.04"}}}},
+		// A word no distribution has was a build variant, whatever else goes
+		// by it.
 		{d: &decl.Decl{Version: "slim"}},
+		{d: &decl.Decl{Version: "free"}},
+		{d: &decl.Decl{Version: "oak"}},
 		{d: &decl.Decl{Product: "rails", Version: "10.1"}, want: Result{Undated: []timeline.Undated{{Product: "rails", Cycle: "10"}}}},
 		{d: &decl.Decl{Product: "ror", Version: "7.0"}, want: Result{Ended: []timeline.Undated{{Product: "rails", Cycle: "7.0"}}}},
 		{d: &decl.Decl{Product: "ror", Version: "11"}, want: Result{Unreadable: why("", "rails", "11", unheardOf)}},

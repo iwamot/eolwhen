@@ -230,10 +230,9 @@ func TestNumberedIsAnyCycleThatStartsWithADigit(t *testing.T) {
 // the tests look for.
 func built() *Catalog {
 	return &Catalog{
-		products:   []Product{{Name: "debian", Releases: releases[:2]}, {Name: "rails"}, {Name: "nodejs", Releases: releases[2:]}},
-		byName:     map[string]int{"debian": 0, "rails": 1, "nodejs": 2, "node": 2},
-		byCodename: map[string]codename{"bookworm": {product: 0, release: 1, sole: true}, "noble": {}, "lab": {product: 2, release: 0, sole: true}},
-		byPackage:  map[string]int{"gem/rails": 1, "docker/library/debian": 0, "docker/acme/node": 2, "pypi/a-b": 1, "npm/a.b": 2},
+		products:  []Product{{Name: "debian", Releases: releases[:2]}, {Name: "rails"}, {Name: "nodejs", Releases: releases[2:]}},
+		byName:    map[string]int{"debian": 0, "rails": 1, "nodejs": 2, "node": 2},
+		byPackage: map[string]int{"gem/rails": 1, "docker/library/debian": 0, "docker/acme/node": 2, "pypi/a-b": 1, "npm/a.b": 2},
 	}
 }
 
@@ -281,18 +280,8 @@ func TestByPackageLooksInOneEcosystem(t *testing.T) {
 	}
 }
 
-func TestCatalogByCodenameIsAWordOfOneProduct(t *testing.T) {
-	for word, want := range map[string][2]string{"bookworm": {"debian", "12"}, "lab": {"nodejs", "macos-15"}, "noble": {}, "slim": {}, "debian": {}, "": {}} {
-		for _, s := range casings(word) {
-			if p, r, ok := built().ByCodename(s); p.Name != want[0] || r.Name != want[1] || ok != (want[0] != "") {
-				t.Errorf("ByCodename(%q) = %q, %q, %v; want %q", s, p.Name, r.Name, ok, want)
-			}
-		}
-	}
-}
-
 // parts are what a product may be published with. Between them they claim
-// each other's names, packages and codenames.
+// each other's names and packages.
 var parts = []Product{
 	{Name: "one", Label: "One", Aliases: []string{"two", "Uno", ""}, Releases: []Release{{Name: "1", Codename: "Shared Word", EOLFrom: "2020-01-01"}, {Name: "2", Codename: "Only One"}}},
 	{Name: "Two", Aliases: []string{"one", "deux"}, Identifiers: []Identifier{{"purl", "pkg:gem/x"}, {"purl", "pkg:npm/y@1"}}, Releases: []Release{{Name: "1", Codename: "shared"}}},
@@ -302,8 +291,7 @@ var parts = []Product{
 
 // TestDecodeIndexesEveryProduct decodes every order of three of the parts,
 // and holds that a name is its product's own before it is anybody's alias,
-// that a package is the first to claim it, and that a codename two products
-// have is neither's.
+// and that a package is the first to claim it.
 func TestDecodeIndexesEveryProduct(t *testing.T) {
 	for n := range len(parts) * len(parts) * len(parts) {
 		chosen := []Product{parts[n%4], parts[n/4%4], parts[n/16]}
@@ -325,7 +313,6 @@ func TestDecodeIndexesEveryProduct(t *testing.T) {
 				names[strings.ToLower(p.Name)] = i
 			}
 		}
-		owners := map[string][]codename{}
 		for i, p := range slices.Backward(chosen) {
 			for _, a := range p.Aliases {
 				if _, taken := names[strings.ToLower(a)]; !taken && a != "" {
@@ -339,23 +326,8 @@ func TestDecodeIndexesEveryProduct(t *testing.T) {
 				packages["gem/x"] = i
 			}
 		}
-		for i, p := range chosen {
-			for j, r := range p.Releases {
-				if r.Codename != "" {
-					tag := strings.ToLower(strings.Fields(r.Codename)[0])
-					owners[tag] = append(owners[tag], codename{product: i, release: j, sole: true})
-				}
-			}
-		}
-		codenames := map[string]codename{}
-		for tag, all := range owners {
-			codenames[tag] = all[0]
-			if slices.ContainsFunc(all, func(c codename) bool { return c.product != all[0].product }) {
-				codenames[tag] = codename{}
-			}
-		}
-		if !maps.Equal(c.byName, names) || !maps.Equal(c.byPackage, packages) || !maps.Equal(c.byCodename, codenames) {
-			t.Errorf("Decode(%s) indexes %v, %v, %v; want %v, %v, %v", data, c.byName, c.byPackage, c.byCodename, names, packages, codenames)
+		if !maps.Equal(c.byName, names) || !maps.Equal(c.byPackage, packages) {
+			t.Errorf("Decode(%s) indexes %v, %v; want %v, %v", data, c.byName, c.byPackage, names, packages)
 		}
 	}
 }
