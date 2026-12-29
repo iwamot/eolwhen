@@ -1,4 +1,7 @@
-package packagejson
+// Package semver reads a version range as npm's semver package does, which is
+// what a package.json names one with, and what several of the setup-* actions
+// of GitHub take.
+package semver
 
 import (
 	"regexp"
@@ -18,10 +21,29 @@ var unread = []string{"||", ":", "/"}
 // npm allows and which would otherwise read as two comparators.
 var operatorSpace = regexp.MustCompile(`(\^|~|>=|<=|>|<|=)\s+`)
 
+// reRange is a range as semver's documentation writes the grammar of one:
+// comparators with space between them, or two versions with a dash, and any
+// number of those with the bars of a union between. A preview stands behind a
+// version written in full and behind no other.
+var reRange = func() *regexp.Regexp {
+	const (
+		segment     = `(?:[0-9]+|[xX*])`
+		version     = `v?` + segment + `(?:\.` + segment + `(?:\.` + segment + `(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?`
+		comparator  = `(?:(?:\^|~|>=|<=|>|<|=)\s*)?` + version
+		comparators = comparator + `(?:\s+` + comparator + `)*`
+		stretch     = `(?:` + version + `\s+-\s+` + version + `|` + comparators + `)`
+	)
+	return regexp.MustCompile(`^` + stretch + `(?:\s*\|\|\s*` + stretch + `)*$`)
+}()
+
+// Is reports whether a text is written as a range is, whatever it admits. A
+// version on its own is one, and so is a wildcard.
+func Is(text string) bool { return reRange.MatchString(text) }
+
 // wildcards are the ways npm writes a segment that is free to be anything.
 var wildcards = []string{"x", "X", "*"}
 
-// allows reads what a requirement lets a package be: the lowest version it
+// Allows reads what a requirement lets a package be: the lowest version it
 // admits, and the first version past it.
 //
 // ok is false when the requirement leaves the upper end open, or is one of
@@ -29,7 +51,7 @@ var wildcards = []string{"x", "X", "*"}
 // no range to place then, and no version either: a package allowed to be
 // anything from 16 upwards will be whatever the resolver picked, which is
 // written in the lockfile and not here.
-func allows(requirement string) (span.Span, bool) {
+func Allows(requirement string) (span.Span, bool) {
 	for _, u := range unread {
 		if strings.Contains(requirement, u) {
 			return span.Span{}, false

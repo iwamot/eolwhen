@@ -77,3 +77,18 @@ func TestReadOfANameAloneIsTheNewestRelease(t *testing.T) {
 		}
 	}
 }
+
+// TestReadLeavesAFileToItself covers the files setup-ruby reads a version
+// from, and that a name in front of one makes it no file.
+func TestReadLeavesAFileToItself(t *testing.T) {
+	for _, file := range []string{".ruby-version", ".tool-versions", "mise.toml"} {
+		if engine, version, reason := Read(file); engine != "ruby" || version != file || reason != "defers to the file it names" {
+			t.Errorf("Read(%q) = %q, %q, %q", file, engine, version, reason)
+		}
+		for _, impl := range implementations {
+			if engine, version, reason := Read(impl.name + "-" + file); engine != impl.name || version != file || reason != "" {
+				t.Errorf("Read(%q) = %q, %q, %q", impl.name+"-"+file, engine, version, reason)
+			}
+		}
+	}
+}

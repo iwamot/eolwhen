@@ -332,9 +332,9 @@ func later(p catalog.Product, from string) []timeline.Successor {
 // can be in.
 //
 // A range that sits inside no one cycle names no version to date. Which
-// version a manifest's range became is a resolver's answer, written in the
-// lockfile beside it, so the line follows whatever was resolved and there is
-// nothing here to place.
+// version a range became is the answer of whatever installed it — a manifest
+// has it in the lockfile beside it, and a workflow in the log of a run — so
+// the line follows that and there is nothing here to place.
 //
 // A version that starts with a letter, of a product that numbers its cycles,
 // named a variant or an alias of some version rather than a version: alpine
@@ -356,7 +356,7 @@ func unmatched(p catalog.Product, d decl.Decl) (reason string, moving bool) {
 	case d.Allows.Empty():
 		return "names a range no version can be in", false
 	case d.Allows.Closed():
-		return "names a range of versions rather than one, so the lockfile decides which one", true
+		return "names a range of versions rather than one, so whatever installs it decides which one", true
 	case p.Numbered() && (v == "" || v[0] < '0' || v[0] > '9'):
 		return "names a variant or an alias, not a version", true
 	case cycle.Covering(v, p.Cycles()) > 0:

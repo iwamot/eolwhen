@@ -27,6 +27,7 @@ import (
 
 	"github.com/iwamot/eolwhen/internal/decl"
 	"github.com/iwamot/eolwhen/internal/jsonfile"
+	"github.com/iwamot/eolwhen/internal/semver"
 	"github.com/iwamot/eolwhen/internal/span"
 )
 
@@ -81,7 +82,7 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) 
 		case engines:
 			// A runtime, which the catalog answers to by name as it does
 			// for a .nvmrc. No purl is involved.
-			allowed, ok := allows(m.Value)
+			allowed, ok := semver.Allows(m.Value)
 			if !ok {
 				us = append(us, decl.Unreadable{Source: src, Product: m.Name, Text: m.Value, Reason: hostDecides, Moving: true})
 				continue
@@ -97,7 +98,7 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable, string) 
 			}
 			ds = append(ds, decl.Decl{Product: name, Version: version, Source: src})
 		default:
-			allowed, ok := allows(m.Value)
+			allowed, ok := semver.Allows(m.Value)
 			if !ok {
 				us = append(us, decl.Unreadable{
 					Source:    src,

@@ -28,12 +28,20 @@ var engines = map[string][]string{
 	"truffleruby+graalvm": {"head"},
 }
 
+// files are what setup-ruby takes in the place of a version to read it from
+// the project's file of that name. The file is where the version is declared.
+var files = []string{".ruby-version", ".tool-versions", "mise.toml"}
+
 // Read splits a version into the implementation it is of and what was
 // written for that implementation's version. reason is empty when the
 // version is left for the caller to read, and otherwise says why there is
 // no version to read: a development build and an implementation named on
-// its own both follow the newest there is on purpose.
+// its own both follow the newest there is on purpose, and the name of a file
+// leaves the version to that file.
 func Read(s string) (engine, version, reason string) {
+	if slices.Contains(files, s) {
+		return "ruby", s, "defers to the file it names"
+	}
 	if slices.Contains(engines["ruby"], s) {
 		return "ruby", s, "names a development build, not a version"
 	}

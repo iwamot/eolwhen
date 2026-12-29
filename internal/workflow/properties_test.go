@@ -12,6 +12,7 @@ import (
 	"github.com/goccy/go-yaml/parser"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/span"
 	"github.com/iwamot/eolwhen/internal/yamlfile"
 )
 
@@ -119,35 +120,131 @@ const (
 	moves      = "names a moving target, not a version"
 	noVersion  = "is not a version"
 	expression = "takes its version from an expression"
+	inRange    = "names a range of versions, so the action decides which one"
 )
 
-// inputs are what a version input may hold, with the version it comes to or
-// the reason there is none.
+// inputs are what a version input may hold whichever action it is given to,
+// with the version it comes to or the reason there is none.
 var inputs = map[string]struct {
 	version, reason string
 	moving          bool
 }{
-	"20": {"20", "", false}, "3.10": {"3.10", "", false}, "1.21.5": {"1.21.5", "", false}, "3.13-dev": {"3.13-dev", "", false},
-	"latest": {"", moves, true}, "lts": {"", moves, true}, "lts/*": {"", moves, true}, "stable": {"", moves, true}, "*": {"", moves, true},
-	"": {"", noVersion, false}, "^1.21": {"", noVersion, false}, ">=3.9": {"", noVersion, false}, "x": {"", noVersion, false}, "lts/hydrogen": {"", noVersion, false},
+	"20": {"20", "", false}, "3.10": {"3.10", "", false}, "1.21.5": {"1.21.5", "", false}, "3.13-dev": {"3.13", "", false},
+	"15-ea": {"15", "", false}, "8.0.282+8": {"8.0.282+8", "", false}, "11.0.9.1": {"11.0.9.1", "", false}, "1.24.0-rc.1": {"1.24.0-rc.1", "", false},
+	"latest": {"", moves, true}, "lts": {"", moves, true}, "lts/*": {"", moves, true}, "stable": {"", moves, true}, "*": {"", moves, true}, "x": {"", moves, true},
+	"": {"", noVersion, false}, "hello": {"", noVersion, false}, "20, 22": {"", noVersion, false}, "^^1": {"", noVersion, false},
+	"^1.21": {"", noVersion, false}, ">=3.9": {"", noVersion, false}, "8.1 - 8.3": {"", noVersion, false}, "20||22": {"", noVersion, false},
 }
 
-// TestVersionDropsTheVAndTheWildcards writes every input with a v in front
-// and up to two wildcards behind.
-func TestVersionDropsTheVAndTheWildcards(t *testing.T) {
+// TestVersionReadsWhatEveryActionTakes reads every input for an action with
+// nothing of its own, a range being nothing to one that takes none.
+func TestVersionReadsWhatEveryActionTakes(t *testing.T) {
 	for text, want := range inputs {
+		if got, admits, reason, moving := (syntax{}).version(text); got != want.version || reason != want.reason || moving != want.moving || admits != (span.Span{}) {
+			t.Errorf("version(%q) = %q, %v, %q, %v; want %+v", text, got, admits, reason, moving, want)
+		}
+		for _, s := range []string{"${{ a }}" + text, text + "${{ a }}"} {
+			if got, _, reason, moving := (syntax{}).version(s); got != "" || reason != expression || moving {
+				t.Errorf("version(%q) = %q, %q, %v; want %q", s, got, reason, moving, expression)
+			}
+		}
+	}
+}
+
+// TestVersionDropsTheVAndTheWildcards writes versions with a v in front and
+// up to two wildcards behind.
+func TestVersionDropsTheVAndTheWildcards(t *testing.T) {
+	for _, text := range []string{"20", "3.10", "1.21.5"} {
 		for _, v := range []string{"", "v"} {
-			for _, wildcards := range []string{"", ".x", ".*", ".x.x", ".*.x"} {
+			for _, wildcards := range []string{"", ".x", ".*", ".X", ".x.x", ".*.x"} {
 				s := v + text + wildcards
-				if got, reason, moving := version(s); got != want.version || reason != want.reason || moving != want.moving {
-					t.Errorf("version(%q) = %q, %q, %v; want %+v", s, got, reason, moving, want)
-				}
-				for _, s := range []string{"${{ a }}" + s, s + "${{ a }}"} {
-					if got, reason, moving := version(s); got != "" || reason != expression || moving {
-						t.Errorf("version(%q) = %q, %q, %v; want %q", s, got, reason, moving, expression)
-					}
+				if got, admits, reason, _ := (syntax{}).version(s); got != text || reason != "" || admits != (span.Span{}) {
+					t.Errorf("version(%q) = %q, %v, %q; want %q", s, got, admits, reason, text)
 				}
 			}
+		}
+	}
+}
+
+// documented are the versions each action's own documentation writes, with
+// what each comes to. One that comes to nothing here moves.
+var documented = map[string]map[string]string{
+	"actions/setup-node": {
+		"22": "22", "20.19": "20.19", "22.17.1": "22.17.1", "24.x": "24", "v24.0.0-v8-canary2025030537242e55ac": "24.0.0-v8-canary2025030537242e55ac",
+		"lts/iron": "iron", "lts/jod": "jod", "lts/Hydrogen": "hydrogen", "lts/*": "", "lts/-1": "", "lts/-2": "", "*": "", "latest": "", "current": "", "node": "",
+		"24-nightly": "24", "24-v8-canary": "24", "24.0.0-nightly": "24.0.0-nightly", "24.0.0-rc.4": "24.0.0-rc.4", ">=10.15.0": "",
+	},
+	"actions/setup-python": {
+		"3.13": "3.13", "3.12.6": "3.12.6", "3.13t": "3.13", "3.13t-dev": "3.13", "3.14-dev": "3.14", "3.16.0-alpha.1": "3.16.0-alpha.1",
+		"3.x": "3", ">=3.13": "", ">=3.11 <3.15": ">=3.11 <3.15 = 3.11 to 3.15", "3.11.0 - 3.14.0": "3.11.0 - 3.14.0 = 3.11.0 to 3.14.1",
+		"3.13.0-alpha - 3.13.0": "3.13.0-alpha - 3.13.0 = 3.13.0 to 3.13.1",
+	},
+	"actions/setup-go": {
+		"1.25": "1.25", "1.24.11": "1.24.11", "1.24.0-rc.1": "1.24.0-rc.1", "go1.21": "1.21", "go1.21.5": "1.21.5", "go1.18beta2": "1.18", "go1.21rc2": "1.21",
+		"stable": "", "oldstable": "", ">=1.25.0-rc.1": "", "^1.25.1": "^1.25.1 = 1.25.1 to 2", "~1.24.1": "~1.24.1 = 1.24.1 to 1.25",
+		"<1.25.0": "<1.25.0 =  to 1.25.0", ">=1.22.0 <1.24.0": ">=1.22.0 <1.24.0 = 1.22.0 to 1.24.0",
+	},
+	// It takes a range, and does not say what it makes of one.
+	"actions/setup-dotnet": {
+		"9.0.308": "9.0.308", "8.0": "8.0", "8.0.x": "8.0", "8": "8", "8.x": "8", "8.0.4xx": "8.0.4xx", "10.0.100-preview.1.25120.13": "10.0.100-preview.1.25120.13",
+		"latest": "", "LTS": "", "STS": "", "5.0 - 8.0": "", ">=8": "", "~8.0.100": "",
+	},
+	"actions/setup-java": {
+		"21": "21", "11.0": "11.0", "11.0.4": "11.0.4", "8.0.282+8": "8.0.282+8", "11.0.9.1": "11.0.9.1", "26.0.2.1+1": "26.0.2.1+1",
+		"15-ea": "15", "15.0.0-ea": "15.0.0-ea", "latest": "", ">=17 <18": ">=17 <18 = 17 to 18",
+	},
+	"ruby/setup-ruby": {
+		"2.6": "2.6", "2.6.5": "2.6.5", "ruby-2.6.5": "2.6.5", "ruby": "", "head": "", ".ruby-version": "", ".tool-versions": "", "mise.toml": "",
+	},
+	"shivammathur/setup-php": {
+		"8.5": "8.5", "8.4.1": "8.4.1", "8.x": "8", "lowest": "", "highest": "", "latest": "", "nightly": "", "master": "", "pre-installed": "",
+	},
+}
+
+func TestEveryActionReadsWhatItDocuments(t *testing.T) {
+	e := entries(t, "a: 1")[0]
+	for action, versions := range documented {
+		setup, ok := setups[action]
+		if !ok {
+			t.Errorf("%s is not read", action)
+		}
+		for text, want := range versions {
+			got := oneVersion(e, text, "p", setup.syntax)
+			if want == "" {
+				if len(got.ds) != 0 || len(got.us) != 1 || !got.us[0].Moving {
+					t.Errorf("%s: %q = %+v; want it to move", action, text, got)
+				}
+				continue
+			}
+			read := ""
+			if len(got.ds) == 1 {
+				read = got.ds[0].Version
+				if admits := got.ds[0].Allows; admits.Closed() {
+					read += " = " + admits.From + " to " + admits.Below
+				}
+			}
+			if read != want || len(got.us) != 0 {
+				t.Errorf("%s: %q = %+v; want %q", action, text, got, want)
+			}
+		}
+	}
+}
+
+// TestFromReleaseReadsThePreviewAtTheFront writes a preview at the front of
+// a range and further on. Only the one it starts at is read as its release.
+func TestFromReleaseReadsThePreviewAtTheFront(t *testing.T) {
+	for _, op := range []string{"", ">=", ">", "=", "^", "~", ">= ", "v"} {
+		for _, preview := range []string{"", "-0", "-alpha", "-rc.1", "-a-b.2"} {
+			for _, rest := range []string{"", " - 3.13.0", " <3.14.0-rc.1", " - 3.13.0-rc.1", " || 3.12.0-0"} {
+				if got, want := fromRelease(op+"3.13.0"+preview+rest), op+"3.13.0"+rest; got != want {
+					t.Errorf("fromRelease(%q) = %q; want %q", op+"3.13.0"+preview+rest, got, want)
+				}
+			}
+		}
+	}
+	for _, text := range []string{"<3.13.0-rc.1", "<=3.13.0-0", "latest", "", "3.13-dev"} {
+		if got := fromRelease(text); got != text {
+			t.Errorf("fromRelease(%q) = %q; want it whole", text, got)
 		}
 	}
 }
@@ -375,7 +472,7 @@ func TestExtractReadsEachJobOnItsOwn(t *testing.T) {
 // variable, which is one line however many of them read it.
 func TestExtractDeclaresALineOnce(t *testing.T) {
 	for n := range 4 {
-		for value, reason := range map[string]string{"1.21": "", "^1.21": noVersion} {
+		for value, reason := range map[string]string{"1.21": "", "hello": noVersion} {
 			body := "env:\n  GO: '" + value + "'\njobs:\n  first:\n    runs-on: macos-13\n"
 			for i := range n {
 				body += fmt.Sprintf("  job%d:\n    steps:\n      - uses: actions/setup-go@v5\n        with: {go-version: '${{ env.GO }}'}\n", i)
