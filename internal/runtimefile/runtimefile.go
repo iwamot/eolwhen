@@ -226,10 +226,8 @@ func normalize(line string, prefixes []string) string {
 
 // codename reports whether what nvm's lts/ was written in front of is one
 // word, which is how nvm names a release line it does not number:
-// lts/hydrogen is Node.js 18, and the codename endoflife.date publishes for
-// that cycle says so. Which words are codenames is the catalog's answer, so
-// a word that is none of them comes back as a version no cycle covers, which
-// is what it is.
+// lts/hydrogen is Node.js 18. Which words are codenames is the catalog's
+// answer, and a word that is none of them reaches no cycle.
 //
 // lts/* and lts/latest are not read this way: they are the newest of them,
 // which moves.

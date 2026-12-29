@@ -83,6 +83,8 @@ Software endoflife.date does not track is passed over without a word, whatever v
 
 `.python-version`, `.nvmrc`, `.node-version`, `.ruby-version`, `.php-version`, `.go-version` and `.terraform-version` each name one runtime by their file name, and the `go` directive of a `go.mod` names Go the same way. A `.ruby-version` may name another implementation of Ruby in front of the version, as [a workflow's](#which-ruby) does. `.python-version` may name several versions, as pyenv allows; each gets its own row. It may also name a range, as uv allows: `>=3.12,<3.13` or `==3.12.*` is read as the same specifier in a `pyproject.toml` is, and gets a row when the whole range sits inside one release cycle.
 
+An `.nvmrc` may name a long-term line of Node.js by its codename, `lts/hydrogen` for Node.js 18, and so may a tag of the official image, `node:hydrogen`. endoflife.date publishes no codename for Node.js, so the names are the ones Node.js lists for its own releases.
+
 ## Tool lists
 
 A tool list is the one place where finding the file does not promise there is anything to look up. `.nvmrc` is Node.js and Node.js has an end-of-life policy; a `mise.toml` or `.tool-versions` holds whatever the project uses, and `biome`, `hugo` and `jq` have none at all. Those are set aside without a word.
