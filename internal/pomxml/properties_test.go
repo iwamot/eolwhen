@@ -1,6 +1,7 @@
 package pomxml
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -80,18 +81,91 @@ func TestSetsIsAChildOfTheProjectsOwnProperties(t *testing.T) {
 	}
 }
 
-// TestPropertyIsAReferenceAndNothingElse writes a reference to every name,
-// and surrounds it.
-func TestPropertyIsAReferenceAndNothingElse(t *testing.T) {
-	for _, name := range []string{"v", "spring.version", "a-b", "", "$", "${v"} {
-		if got, ok := property("${" + name + "}"); got != name || !ok {
-			t.Errorf("property(%q) = %q, %v; want %q", "${"+name+"}", got, ok, name)
-		}
-		for _, v := range []string{name, "${" + name, "1.${" + name + "}", "${" + name + "}-SNAPSHOT", "${" + name + "}}", "{" + name + "}"} {
-			if got, ok := property(v); got != "" || ok {
-				t.Errorf("property(%q) = %q, %v; want none", v, got, ok)
+// TestIdentifiesIsAFieldOfTheProject puts every field under every path.
+func TestIdentifiesIsAFieldOfTheProject(t *testing.T) {
+	for _, path := range paths() {
+		for _, field := range []string{"groupId", "artifactId", "version", "name", "parent"} {
+			want := slices.Equal(path, []string{"project"}) && field != "name" && field != "parent"
+			if got := identifies(append(slices.Clone(path), field)); got != want {
+				t.Errorf("identifies(%q, %q) = %v; want %v", path, field, got, want)
 			}
 		}
+	}
+}
+
+// TestValueIsTheProjectsUnderItsNameAndAPropertyFirstWithout sets a name in
+// every combination of the places it may be set.
+func TestValueIsTheProjectsUnderItsNameAndAPropertyFirstWithout(t *testing.T) {
+	for _, field := range []string{"version", "parent.version"} {
+		for _, prefix := range []string{"", "project.", "pom."} {
+			for _, own := range []string{"", "own"} {
+				for _, property := range []string{"", "property"} {
+					p := pom{props: map[string]string{"other": "x"}, own: map[string]string{"artifactId": "x"}}
+					if own != "" {
+						p.own[field] = own
+					}
+					if property != "" {
+						p.props[prefix+field] = property
+					}
+					want := own
+					if want == "" || (prefix == "" && property != "") {
+						want = property
+					}
+					if got, ok := p.value(prefix + field); got != want || ok != (want != "") {
+						t.Errorf("value(%q) with own %q and property %q = %q, %v; want %q", prefix+field, own, property, got, ok, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestCoordinatesInheritTheGroupAndTheVersion leaves out every combination
+// of the fields a project and its parent write.
+func TestCoordinatesInheritTheGroupAndTheVersion(t *testing.T) {
+	for _, group := range []string{"", "g"} {
+		for _, version := range []string{"", "1"} {
+			for _, parent := range []coord{{}, {group: "pg", artifact: "pa", version: "2"}, {group: "pg", artifact: "pa"}} {
+				want := map[string]string{
+					"groupId": cmp.Or(group, parent.group), "artifactId": "a", "version": cmp.Or(version, parent.version),
+					"parent.groupId": parent.group, "parent.artifactId": parent.artifact, "parent.version": parent.version,
+				}
+				maps.DeleteFunc(want, func(_, v string) bool { return v == "" })
+				got := coordinates(map[string]string{"groupId": group, "artifactId": "a", "version": version}, parent)
+				if !maps.Equal(got, want) {
+					t.Errorf("coordinates(%q, %q, %+v) = %q; want %q", group, version, parent, got, want)
+				}
+			}
+		}
+	}
+}
+
+// TestExpandStandsEachReferenceForItsValue joins every piece a text may be
+// made of to every other, each coming to what it does on its own.
+func TestExpandStandsEachReferenceForItsValue(t *testing.T) {
+	p := pom{
+		props: map[string]string{
+			"v": "1.2", "empty": "", "chain": "${v}", "joined": "${chain}.${v}-${unset}",
+			"self": "${self}", "there": "<${back}>", "back": "${there}",
+		},
+		own: map[string]string{"version": "9"},
+	}
+	pieces := map[string]string{
+		"": "", "1.": "1.", "$v ": "$v ", "{v}": "{v}", "}": "}", " ": " ",
+		"${v}": "1.2", "${empty}": "", "${chain}": "1.2", "${project.version}": "9",
+		"${unset}": "${unset}", "${joined}": "1.2.1.2-${unset}", "${ v }": "${ v }", "${${v}": "${${v}",
+		// One that comes back to itself is left where it does.
+		"${self}": "${self}", "${there}": "<${there}>",
+	}
+	for a, first := range pieces {
+		for b, second := range pieces {
+			if got := p.expand(a + b); got != first+second {
+				t.Errorf("expand(%q) = %q; want %q", a+b, got, first+second)
+			}
+		}
+	}
+	if got := p.expand("${v"); got != "${v" {
+		t.Errorf("expand of a reference nothing closes = %q", got)
 	}
 }
 
@@ -107,13 +181,12 @@ const (
 var asked = map[string]string{
 	"1.2.17": "", "5.6.15.Final": "", "LATEST-1": "", "latest": "", "$v": "",
 	"": fromParent, "LATEST": newest, "RELEASE": newest,
-	"[1.0,2.0)": aRange, "[1.0]": aRange, "(,1.0]": aRange, "1.0,2.0": aRange,
-	"${unset}": fromProperty, "1.${minor}": fromProperty, "${v}-SNAPSHOT": fromProperty, "${v": fromProperty, "[${v},2)": fromProperty,
+	"[1.0,2.0)": aRange, "[1.0],[2.0]": aRange, "[]": aRange, "(,1.0]": aRange, "1.0,2.0": aRange,
+	"${unset}": fromProperty, "1.${minor}": fromProperty, "${unset}-SNAPSHOT": fromProperty, "${v": fromProperty, "[${unset},2)": fromProperty, "[${unset}]": fromProperty,
 }
 
-// TestResolveReadsAVersionOrSaysWhyThereIsNone holds that a version reads the
-// same written in place and through a property this file sets, and that the
-// properties are left as they were.
+// TestResolveReadsAVersionOrSaysWhyThereIsNone holds that the space around a
+// version is no part of it, and that a range of one version is that version.
 func TestResolveReadsAVersionOrSaysWhyThereIsNone(t *testing.T) {
 	for text, reason := range asked {
 		want := text
@@ -121,15 +194,13 @@ func TestResolveReadsAVersionOrSaysWhyThereIsNone(t *testing.T) {
 			want = ""
 		}
 		for _, around := range []string{"", " ", "\n\t"} {
-			props := map[string]string{"v": around + text + around, "other": "9.9"}
-			before := maps.Clone(props)
-			for _, written := range []string{text, "${v}"} {
-				if v, got := resolve(around+written+around, props); v != want || got != reason {
-					t.Errorf("resolve(%q) with v %q = %q, %q; want %q, %q", written, text, v, got, want, reason)
-				}
+			if v, got := resolve(around + text + around); v != want || got != reason {
+				t.Errorf("resolve(%q) = %q, %q; want %q, %q", around+text+around, v, got, want, reason)
 			}
-			if !maps.Equal(props, before) {
-				t.Errorf("resolve changed %q to %q", before, props)
+		}
+		if reason == "" {
+			if v, got := resolve("[" + text + "]"); v != text || got != "" {
+				t.Errorf("resolve(%q) = %q, %q; want %q", "["+text+"]", v, got, text)
 			}
 		}
 	}
@@ -141,6 +212,9 @@ type block struct {
 	text   string
 	coords []coord
 	props  map[string]string
+	// own are the project's fields in it, and parent what a parent in it
+	// leaves the project to refer to.
+	own, parent map[string]string
 }
 
 // artifacts writes one artifact in every shape under an element, the lines
@@ -149,37 +223,41 @@ func artifacts(element string) []block {
 	open, end := "<"+element+">", "</"+element+">\n"
 	return []block{
 		{open + "\n<groupId>g</groupId>\n<artifactId>a</artifactId>\n<version>1.0</version>\n" + end,
-			[]coord{{"g", "a", "1.0", 4}}, nil},
+			[]coord{{"g", "a", "1.0", 4}}, nil, nil, nil},
 		{open + "<version>\n ${v}\n</version><artifactId> a </artifactId>\n<groupId>g<!-- x --></groupId>" + end,
-			[]coord{{"g", "a", "${v}", 1}}, nil},
+			[]coord{{"g", "a", "${v}", 1}}, nil, nil, nil},
 		// With no version, the line is the one it was named on.
 		{open + "\n<groupId>g</groupId>\n<artifactId>a<x>b</x></artifactId>\n" + end,
-			[]coord{{"g", "a", "", 1}}, nil},
+			[]coord{{"g", "a", "", 1}}, nil, nil, nil},
 		// What an exclusion names is not the dependency's own.
 		{open + "\n<exclusions><exclusion><groupId>x</groupId><version>9</version></exclusion></exclusions>\n<version>2.0</version>\n" + end,
-			[]coord{{"", "", "2.0", 3}}, nil},
-		{open + end, []coord{{"", "", "", 1}}, nil},
+			[]coord{{"", "", "2.0", 3}}, nil, nil, nil},
+		{open + end, []coord{{"", "", "", 1}}, nil, nil, nil},
 	}
 }
 
 // blocks are what may stand in a project, each on lines of its own.
 func blocks() []block {
 	out := []block{
-		{"<modelVersion>4.0.0</modelVersion>\n", nil, nil},
-		{"<properties><v>1.2.3</v>\n<w.x> 4 </w.x></properties>\n", nil, map[string]string{"v": "1.2.3", "w.x": "4"}},
-		{"<properties><v>5<!-- x --><y>6</y></v></properties>\n", nil, map[string]string{"v": "5"}},
-		{"<profile><properties><v>9</v></properties></profile>\n", nil, nil},
-		{"<build><parent><groupId>g</groupId></parent></build>\n", nil, nil},
-		{"<dependency><groupId>g</groupId></dependency>\n", nil, nil},
+		{"<modelVersion>4.0.0</modelVersion><name>&copy; x</name>\n", nil, nil, nil, nil},
+		{"<version>\n7 </version><artifactId>p</artifactId>\n", nil, nil, map[string]string{"version": "7", "artifactId": "p"}, nil},
+		{"<properties><v>1.2.3</v>\n<w.x> 4 </w.x></properties>\n", nil, map[string]string{"v": "1.2.3", "w.x": "4"}, nil, nil},
+		{"<properties><v>5<!-- x --><y>6</y></v></properties>\n", nil, map[string]string{"v": "5"}, nil, nil},
+		{"<profile><properties><v>9</v></properties></profile>\n", nil, nil, nil, nil},
+		{"<build><parent><groupId>g</groupId></parent></build>\n", nil, nil, nil, nil},
+		{"<dependency><groupId>g</groupId></dependency>\n", nil, nil, nil, nil},
 	}
-	out = append(out, artifacts("parent")...)
+	for _, p := range artifacts("parent") {
+		p.parent = coordinates(nil, p.coords[0])
+		out = append(out, p)
+	}
 	for _, d := range artifacts("dependency") {
 		for _, wrap := range []string{"", "dependencyManagement", "profile"} {
 			open, end := "<dependencies>", "</dependencies>\n"
 			if wrap != "" {
 				open, end = "<"+wrap+">"+open, "</dependencies></"+wrap+">\n"
 			}
-			out = append(out, block{open + d.text + end, d.coords, nil})
+			out = append(out, block{open + d.text + end, d.coords, nil, nil, nil})
 		}
 	}
 	return out
@@ -207,11 +285,21 @@ func TestParseGathersArtifactsAndProperties(t *testing.T) {
 			props := map[string]string{}
 			maps.Copy(props, a.props)
 			maps.Copy(props, b.props)
+			// The last parent is the one inherited from, and what the
+			// project writes stands over it.
+			own := map[string]string{}
+			if b.parent != nil {
+				maps.Copy(own, b.parent)
+			} else {
+				maps.Copy(own, a.parent)
+			}
+			maps.Copy(own, a.own)
+			maps.Copy(own, b.own)
 			for _, top := range []string{utf8Top, "\xef\xbb\xbf" + utf8Top, latinTop} {
 				body := top + a.text + b.text + "</project>\n"
-				coords, got, skipped := parse([]byte(body))
-				if skipped != "" || !slices.Equal(coords, want) || !maps.Equal(got, props) {
-					t.Errorf("parse(%q) = %+v, %q, %q; want %+v, %q", body, coords, got, skipped, want, props)
+				got, skipped := parse([]byte(body))
+				if skipped != "" || !slices.Equal(got.coords, want) || !maps.Equal(got.props, props) || !maps.Equal(got.own, own) {
+					t.Errorf("parse(%q) = %+v, %q; want %+v, %q, %q", body, got, skipped, want, props, own)
 				}
 			}
 		}
@@ -229,14 +317,14 @@ func TestParseIsWholeOrNothing(t *testing.T) {
 		if i == 0 {
 			want = ""
 		}
-		coords, props, skipped := parse([]byte(whole[:i]))
-		if len(coords) != 0 || len(props) != 0 || skipped != want {
-			t.Errorf("parse(%q) = %+v, %q, %q; want nothing and %q", whole[:i], coords, props, skipped, want)
+		p, skipped := parse([]byte(whole[:i]))
+		if len(p.coords)+len(p.props)+len(p.own) != 0 || skipped != want {
+			t.Errorf("parse(%q) = %+v, %q; want nothing and %q", whole[:i], p, skipped, want)
 		}
 	}
 	for _, broken := range []string{"<project></module>", "<project><properties><v><x></v></properties></project>", "<project>&nope;</project>"} {
-		if coords, props, skipped := parse([]byte(broken)); coords != nil || props != nil || skipped != decl.NotXML {
-			t.Errorf("parse(%q) = %+v, %q, %q; want %q alone", broken, coords, props, skipped, decl.NotXML)
+		if p, skipped := parse([]byte(broken)); len(p.coords)+len(p.props)+len(p.own) != 0 || skipped != decl.NotXML {
+			t.Errorf("parse(%q) = %+v, %q; want %q alone", broken, p, skipped, decl.NotXML)
 		}
 	}
 }
