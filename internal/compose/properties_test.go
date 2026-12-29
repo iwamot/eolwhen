@@ -180,14 +180,14 @@ func TestExtractReadsNothingWithoutServices(t *testing.T) {
 
 // TestMatchesAStemAProfileAndAnExtension joins every stem, profile and
 // extension: the stem and the extension decide, and a profile between them
-// changes nothing.
+// changes nothing, however it is set off from the stem.
 func TestMatchesAStemAProfileAndAnExtension(t *testing.T) {
 	stems := map[string]bool{
-		"compose": true, "docker-compose": true, "composer": false, "my-compose": false, "Compose": false, "docker": false, "": false,
+		"compose": true, "docker-compose": true, "composer": false, "docker-composer": false, "composeDev": false, "my-compose": false, "Compose": false, "docker": false, "": false,
 	}
 	extensions := map[string]bool{".yml": true, ".yaml": true, "": false, ".yml.bak": false, ".json": false, "yml": false, ".YML": false}
 	for stem, compose := range stems {
-		for _, profile := range []string{"", ".override", ".prod", ".a.b", "."} {
+		for _, profile := range []string{"", ".override", ".prod", ".a.b", ".", "-dev", "-prod", "_test", "2", "-dev.override", "-composer"} {
 			for extension, yaml := range extensions {
 				name := stem + profile + extension
 				// A profile's own dot makes an extension of what is not one.
