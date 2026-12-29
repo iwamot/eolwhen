@@ -7,6 +7,7 @@ import (
 
 	"github.com/iwamot/eolwhen/internal/decl"
 	"github.com/iwamot/eolwhen/internal/python"
+	"github.com/iwamot/eolwhen/internal/span"
 )
 
 // file is one the package reads: the software it is about, and what its own
@@ -330,6 +331,42 @@ func TestVersionLinesReadsEveryLine(t *testing.T) {
 						if !slices.Equal(ds, wantDs) || !slices.Equal(us, wantUs) {
 							t.Errorf("versionLines(%q, %q) = %+v, %+v; want %+v, %+v", path, body, ds, us, wantDs, wantUs)
 						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestVersionLinesReadsARangeWhole writes a range with what may be around it.
+// It is one line, spaces and all, in a file that may carry one, and a word
+// that is no version in any other.
+func TestVersionLinesReadsARangeWhole(t *testing.T) {
+	ranges := map[string]span.Span{
+		">=3.11,<3.12": {From: "3.11", Below: "3.12"}, ">= 3.11 , < 3.12": {From: "3.11", Below: "3.12"},
+		"==3.12.*": {From: "3.12", Below: "3.13"}, "~=3.11.0": {From: "3.11.0", Below: "3.12"},
+		">=3.11": {}, "!=3.12": {}, ">=3.11 <3.12": {}, "==": {},
+	}
+	for _, f := range Files[:len(Files)-1] {
+		for text, admits := range ranges {
+			for _, before := range []string{"\n", "\n ", "\ufeff\n"} {
+				for _, after := range []string{"", "\r", " # uv reads this", "# uv"} {
+					ds, us := versionLines("app/"+f.Name, f, []byte(before+text+after+"\n"))
+					src := decl.Source{File: "app/" + f.Name, Line: 2}
+					var wantDs []decl.Decl
+					wantUs := []decl.Unreadable{{Source: src, Product: f.Product, Text: text, Reason: hostDecides, Moving: true}}
+					switch {
+					case f.Name != ".python-version":
+						// An .nvmrc takes one with an = in it for a setting.
+						if len(ds) != 0 || slices.ContainsFunc(us, func(u decl.Unreadable) bool { return u.Reason != bad }) {
+							t.Errorf("versionLines(%q, %q) = %+v, %+v; want no version", f.Name, text, ds, us)
+						}
+						continue
+					case admits != span.Span{}:
+						wantDs, wantUs = []decl.Decl{{Product: "python", Version: text, Allows: admits, Source: src}}, nil
+					}
+					if !slices.Equal(ds, wantDs) || !slices.Equal(us, wantUs) {
+						t.Errorf("versionLines(%q, %q) = %+v, %+v; want %+v, %+v", f.Name, text, ds, us, wantDs, wantUs)
 					}
 				}
 			}

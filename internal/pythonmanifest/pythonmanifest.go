@@ -31,6 +31,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/pep440"
 )
 
 // Ecosystem is the purl type a Python package name belongs to.
@@ -132,7 +133,7 @@ func read(path string, entries []entry) ([]decl.Decl, []decl.Unreadable) {
 		ecosystem := ecosystemOf(e.runtime)
 		src := decl.Source{File: path, Line: e.line}
 		text := strings.TrimSpace(specifier)
-		allowed, ok := allows(specifier)
+		allowed, ok := pep440.Allows(specifier)
 		if !ok {
 			us = append(us, decl.Unreadable{
 				Source:    src,

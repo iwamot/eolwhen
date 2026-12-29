@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/iwamot/eolwhen/internal/recorded"
+	"github.com/iwamot/eolwhen/internal/span"
 )
 
 // TestExtractAgreesWithGo holds a go.mod to the version the go command read
@@ -59,6 +60,39 @@ func TestExtractAgreesWithTheVersionManagers(t *testing.T) {
 			}
 			if both && len(got) != len(want) {
 				t.Errorf("%s %q: read %+v; %s took %q", manager.File, text, got, manager.Tool, words)
+			}
+		}
+	}
+}
+
+// TestExtractAgreesWithUvOnRanges holds a range in a .python-version to the
+// release lines uv finds a Python of for it. One is read where the lines
+// have an end, unless it is written with a pre-release, a comparison of
+// text or a comma with nothing after it, which no range is taken from.
+func TestExtractAgreesWithUvOnRanges(t *testing.T) {
+	asked := recorded.Load[struct {
+		Lines  []string
+		Ranges []struct{ Text, Lines string }
+	}](t, "testdata/uvranges.json")
+	for _, r := range asked.Ranges {
+		ds, us := Extract(".python-version", []byte(r.Text+"\n"))
+		unread := strings.Contains(r.Text, "rc") || strings.Contains(r.Text, "===") || strings.HasSuffix(r.Text, ",") || strings.HasPrefix(r.Text, "!=")
+		// ~=3.11 and <4 stop at a version past the newest line there is.
+		closed := strings.HasSuffix(r.Lines, "0") || strings.HasPrefix(r.Text, "~=") || strings.HasPrefix(r.Text, "<")
+		if closed == unread || !closed {
+			if len(ds) != 0 || len(us) != 1 || !us[0].Moving {
+				t.Errorf("%q: read %+v, %+v; want a range nothing here settles", r.Text, ds, us)
+			}
+			continue
+		}
+		if len(ds) != 1 || len(us) != 0 {
+			t.Errorf("%q: read %+v, %+v", r.Text, ds, us)
+			continue
+		}
+		for i, line := range asked.Lines {
+			next, _ := span.Next(line)
+			if got, want := ds[0].Allows.Meets(line, next), r.Lines[i] == '1'; got != want {
+				t.Errorf("%q: takes in %s: %v; uv: %v", r.Text, line, got, want)
 			}
 		}
 	}

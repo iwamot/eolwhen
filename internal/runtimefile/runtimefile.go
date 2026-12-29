@@ -20,8 +20,10 @@ import (
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/pep440"
 	"github.com/iwamot/eolwhen/internal/python"
 	"github.com/iwamot/eolwhen/internal/ruby"
+	"github.com/iwamot/eolwhen/internal/span"
 )
 
 // File is one of the files this package reads, and what reading it takes.
@@ -38,17 +40,31 @@ import (
 // more than one: .ruby-version says jruby-9.4 as readily as ruby-3.3 or
 // 3.3, and JRuby has a calendar of its own. PyPy is the same to a
 // .python-version.
+//
+// Range reads a line that names a range, for a file that may carry one: uv
+// takes >=3.11,<3.12 in a .python-version as it does in a pyproject.toml.
 type File struct {
 	Name     string
 	Product  string
 	Prefixes []string
 	Settings bool
 	Engine   func(string) (engine, version, reason string)
+	Range    *syntax
 }
+
+// syntax reads a range of versions: whether a line is written as one, and
+// what it admits, ok being false when it admits no one stretch.
+type syntax struct {
+	is     func(string) bool
+	allows func(string) (admits span.Span, ok bool)
+}
+
+// hostDecides is what is said about a range that names no one version.
+const hostDecides = "names no single version here, so whatever the host has decides which one"
 
 // Files lists each supported file, in the order they are looked for.
 var Files = []File{
-	{Name: ".python-version", Product: "python", Engine: python.Read},
+	{Name: ".python-version", Product: "python", Engine: python.Read, Range: &syntax{pep440.Is, pep440.Allows}},
 	{Name: ".nvmrc", Product: "nodejs", Prefixes: []string{"node-", "nodejs-"}, Settings: true},
 	{Name: ".node-version", Product: "nodejs", Prefixes: []string{"node-", "nodejs-"}},
 	{Name: ".ruby-version", Product: "ruby", Engine: ruby.Read},
@@ -107,11 +123,19 @@ func versionLines(path string, f File, data []byte) ([]decl.Decl, []decl.Unreada
 		if line == "" || (f.Settings && setting(line)) {
 			continue
 		}
+		src := decl.Source{File: path, Line: i + 1}
+		if f.Range != nil && f.Range.is(line) {
+			if admits, ok := f.Range.allows(line); ok {
+				ds = append(ds, decl.Decl{Product: f.Product, Version: line, Allows: admits, Source: src})
+			} else {
+				us = append(us, decl.Unreadable{Source: src, Product: f.Product, Text: line, Reason: hostDecides, Moving: true})
+			}
+			continue
+		}
 		// pyenv, nodenv and rbenv read the first word of a line and ignore
 		// whatever follows it, so a second word falls away here as a
 		// trailing comment already has.
 		text := strings.Fields(line)[0]
-		src := decl.Source{File: path, Line: i + 1}
 		product := f.Product
 		if f.Engine != nil {
 			engine, rest, r := f.Engine(text)
