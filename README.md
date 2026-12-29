@@ -118,7 +118,7 @@ eolwhen: no version declarations in ../a-repo-mid-edit
 eolwhen: compose.yml: not YAML, so nothing in it was read
 ```
 
-Rows say what to change; they do not say how the tool got there. A name may be the catalog's own, an alias it lists, a package name upstream publishes for a registry, a Docker Hub repository, or a codename that names the software and the version at once — and a date may be the cycle's own or one carried over. `--verbose` says which, for every row it printed, and ends each line with the product's page as endoflife.date publishes it, read from the catalog rather than built out of the name:
+Rows say what to change; they do not say how the tool got there. A name may be the catalog's own, an alias it lists, a package name upstream publishes for a registry, an image repository, or a codename that names the software and the version at once — and a date may be the cycle's own or one carried over. `--verbose` says which, for every row it printed, and ends each line with the product's page as endoflife.date publishes it, read from the catalog rather than built out of the name:
 
 ```
 $ eolwhen --verbose
@@ -183,8 +183,8 @@ $ eolwhen --json
     {
       "source": "Dockerfile:5",
       "product": "",
-      "text": "ghcr.io/acme/base:1.2",
-      "reason": "is not a Docker official image, so its contents are not known here"
+      "text": "${BASE_IMAGE}",
+      "reason": "takes its image from a variable, so its contents are not known here"
     }
   ],
   "hidden": 0,

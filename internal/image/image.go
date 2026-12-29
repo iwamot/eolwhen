@@ -4,7 +4,7 @@
 // library/postgres is PostgreSQL — because that namespace is a short curated
 // list rather than something anyone can publish into. Any other name is
 // handed on as written, for the catalog to recognize or not: endoflife.date
-// publishes the Docker Hub repository each product ships under, so
+// publishes the repositories each product ships under, so
 // opensearchproject/opensearch is OpenSearch on upstream's word rather than
 // on the strength of how the name reads. Nothing here guesses, and
 // ghcr.io/acme/python is still not Python.

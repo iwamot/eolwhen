@@ -179,7 +179,7 @@ func tracked(c *catalog.Catalog, ecosystem, name string) bool {
 // to is not a namespace to read names out of, so only upstream's own answer
 // counts.
 //
-// Anything else is a name the catalog answers to, or the Docker Hub
+// Anything else is a name the catalog answers to, or an image
 // repository a product publishes under. The second is what reaches software
 // outside the official library — opensearchproject/opensearch is OpenSearch
 // because endoflife.date says so — and it costs nothing elsewhere, since no
