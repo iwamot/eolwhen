@@ -4,7 +4,7 @@ import "testing"
 
 // Space between an operator and its version changes nothing.
 func TestSpaceAfterAPoetryOperatorSaysNothing(t *testing.T) {
-	ops := []string{"==", "!=", ">=", "<=", "^", "~", ">", "<"}
+	ops := []string{"==", "!=", ">=", "<=", "^", "~", "~=", ">", "<"}
 	for _, a := range ops {
 		for _, b := range ops {
 			for _, between := range []string{",", ", ", " "} {

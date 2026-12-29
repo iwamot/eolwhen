@@ -59,7 +59,7 @@ func TestAnExclusionNarrowsNothing(t *testing.T) {
 }
 
 var composerOps = []spantest.Op{
-	{Text: "", Means: spantest.Exactly, Wild: true},
+	{Text: "", Means: spantest.Exactly, Wild: spantest.Under},
 	{Text: "=", Means: spantest.Exactly},
 	{Text: ">=", Means: spantest.AtLeast},
 	{Text: ">", Means: spantest.Above, Edge: true},

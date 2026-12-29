@@ -25,15 +25,17 @@ func pastLine(bound []int) spantest.Admits {
 	return func(v []int) bool { return !throughLine(bound)(v) }
 }
 
+// npmOps read a version ending in a wildcard as they read one left
+// unfinished: ^4.x is ^4.
 var npmOps = []spantest.Op{
-	{Text: "", Means: line, Wild: true},
-	{Text: "=", Means: line},
-	{Text: ">=", Means: spantest.AtLeast},
-	{Text: ">", Means: pastLine, Edge: true},
-	{Text: "<", Means: spantest.Below},
-	{Text: "<=", Means: throughLine},
-	{Text: "^", Means: spantest.Caret},
-	{Text: "~", Means: spantest.NpmTilde},
+	{Text: "", Means: line, Wild: line},
+	{Text: "=", Means: line, Wild: line},
+	{Text: ">=", Means: spantest.AtLeast, Wild: spantest.AtLeast},
+	{Text: ">", Means: pastLine, Wild: pastLine, Edge: true},
+	{Text: "<", Means: spantest.Below, Wild: spantest.Below},
+	{Text: "<=", Means: throughLine, Wild: throughLine},
+	{Text: "^", Means: spantest.Caret, Wild: spantest.Caret},
+	{Text: "~", Means: spantest.NpmTilde, Wild: spantest.NpmTilde},
 }
 
 var npmVersions = []string{
