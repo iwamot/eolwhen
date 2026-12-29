@@ -107,3 +107,19 @@ func TestUnreadableAtNamesThePathAndTheReason(t *testing.T) {
 		}
 	}
 }
+
+// TestUnmarkedTakesOffOneMarkAtTheStart puts the mark before, inside and
+// after a text.
+func TestUnmarkedTakesOffOneMarkAtTheStart(t *testing.T) {
+	const mark = "\xef\xbb\xbf"
+	for _, text := range []string{"", "FROM a", "a" + mark, "\xef\xbb", "\xff\xfea"} {
+		if got := string(unmarked([]byte(text))); got != text {
+			t.Errorf("unmarked(%q) = %q; want it whole", text, got)
+		}
+		for _, text := range []string{text, mark + text} {
+			if got := string(unmarked([]byte(mark + text))); got != text {
+				t.Errorf("unmarked(%q) = %q; want %q", mark+text, got, text)
+			}
+		}
+	}
+}

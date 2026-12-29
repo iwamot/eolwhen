@@ -41,11 +41,12 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 	// ones declared above the first of them.
 	args := map[string]string{}
 	built := false
+	esc := escape(splitLines(data))
 	for _, in := range instructions(data) {
 		ref, stage, ok := from(in.text)
 		if !ok {
 			if !built {
-				args = withArgs(args, in.text)
+				args = withArgs(args, in.text, esc)
 			}
 			continue
 		}
@@ -53,7 +54,7 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 		// does not have: the argument carrying the whole image is given on
 		// the command line. The reference as written says that better than
 		// the empty string it works out to, so it is what gets reported.
-		if expanded := expand(ref, args); expanded != "" {
+		if expanded := expand(ref, args, esc); expanded != "" {
 			ref = expanded
 		}
 		built = true
@@ -87,86 +88,198 @@ func Extract(file string, data []byte) ([]decl.Decl, []decl.Unreadable) {
 // under a bare `ARG REGISTRY` builds from the official python image, and
 // that is the build the file describes. A name no ARG declares is a value
 // that only comes from outside, so it is left as it was written and the
-// reference says it could not be read.
-func withArgs(args map[string]string, text string) map[string]string {
-	fields := strings.Fields(text)
+// reference says it could not be read. One declared again with no default
+// keeps the value it had.
+func withArgs(args map[string]string, text string, esc byte) map[string]string {
+	fields, _ := words(text, esc)
 	if len(fields) == 0 || !strings.EqualFold(fields[0], "ARG") {
 		return args
 	}
 	out := maps.Clone(args)
 	for _, field := range fields[1:] {
-		name, value, _ := strings.Cut(field, "=")
-		if name == "" {
+		name, value, given := strings.Cut(field, "=")
+		if _, declared := out[name]; name == "" || declared && !given {
 			continue
 		}
 		// An argument may be written in terms of the ones above it.
-		out[name] = expand(unquote(value), out)
+		out[name] = expand(value, out, esc)
 	}
 	return out
 }
 
-// unquote takes off the quotes a default may be written in. They are the
-// shell's punctuation rather than part of the value.
-func unquote(s string) string {
-	for _, q := range []string{`"`, `'`} {
-		if len(s) >= 2 && strings.HasPrefix(s, q) && strings.HasSuffix(s, q) {
-			return s[1 : len(s)-1]
+// words splits an instruction at the spaces that stand outside quotes and
+// behind no escape character, and leaves each word as it was written. closed
+// is false when a quote is opened and never closed.
+func words(text string, esc byte) (out []string, closed bool) {
+	var word strings.Builder
+	var quote byte
+	end := func() {
+		if word.Len() > 0 {
+			out = append(out, word.String())
+			word.Reset()
 		}
 	}
-	return s
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c == esc && quote != '\'' && i+1 < len(text):
+			word.WriteByte(c)
+			i++
+			c = text[i]
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case isSpace(c):
+			end()
+			continue
+		}
+		word.WriteByte(c)
+	}
+	end()
+	return out, quote == 0
 }
 
-// expand substitutes the build arguments a reference is written in terms of,
-// in the two spellings a Dockerfile uses: $NAME and ${NAME}. A name that was
-// never declared is left as it was, so that what the reference could not say
-// still reads as a variable rather than as a reference somebody wrote.
-func expand(ref string, args map[string]string) string {
+// expand is what a word comes to: the quotes and the escape characters are
+// the shell's punctuation rather than part of it, and the build arguments it
+// is written in terms of give way to their values. Between single quotes
+// everything stands for itself. A reference the file does not answer is left
+// as it was, so that what the word could not say still reads as a variable
+// rather than as something somebody wrote.
+func expand(word string, args map[string]string, esc byte) string {
 	var b strings.Builder
-	for i := 0; i < len(ref); i++ {
-		if ref[i] != '$' {
-			b.WriteByte(ref[i])
-			continue
-		}
-		name, end, ok := argRef(ref, i)
-		if !ok {
-			b.WriteByte(ref[i])
-			continue
-		}
-		value, declared := args[name]
-		if !declared {
-			b.WriteString(ref[i:end])
-		} else {
+	quoted := false
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		switch {
+		case c == '\'' && !quoted:
+			literal, _, closed := strings.Cut(word[i+1:], "'")
+			if !closed {
+				b.WriteByte(c)
+				continue
+			}
+			b.WriteString(literal)
+			i += len(literal) + 1
+		case c == '"' && (quoted || strings.Contains(word[i+1:], `"`)):
+			quoted = !quoted
+		case c == esc && i+1 < len(word) && (!quoted || word[i+1] == '"' || word[i+1] == '$' || word[i+1] == esc):
+			i++
+			b.WriteByte(word[i])
+		case c == '$':
+			ref, ok := argRef(word, i)
+			if !ok {
+				b.WriteByte(c)
+				continue
+			}
+			value, known := ref.value(args, esc)
+			if !known {
+				value = word[i:ref.end]
+			}
 			b.WriteString(value)
+			i = ref.end - 1
+		default:
+			b.WriteByte(c)
 		}
-		i = end - 1
 	}
 	return b.String()
 }
 
-// argRef reads the reference to a build argument that starts at i, and
-// returns the name and the index just past it. A ${...} holding anything but
-// a name — a ${NAME:-default}, a modifier — is not one this reads, so it
-// comes back as it was.
-func argRef(ref string, i int) (name string, end int, ok bool) {
+// argument is a reference to a build argument: its name, what it asks for
+// when the argument is or is not given, and the index just past it.
+type argument struct {
+	name string
+	op   string
+	word string
+	end  int
+}
+
+// argOps are what a ${NAME} may carry behind the name that this reads: the
+// word to stand in when there is no value, the word to stand in when there
+// is one, and the complaint to stop the build with. The ones that cut a value
+// up — ${NAME%.*}, ${NAME/a/b} — are not read.
+var argOps = []string{":-", ":+", ":?", "-", "+", "?"}
+
+// argRef reads the reference to a build argument that starts at i, in the
+// two spellings a Dockerfile uses: $NAME and ${NAME}, the second with or
+// without one of argOps.
+func argRef(ref string, i int) (a argument, ok bool) {
 	rest := ref[i+1:]
-	if strings.HasPrefix(rest, "{") {
-		j := strings.Index(rest, "}")
-		if j < 0 {
-			return "", 0, false
-		}
-		name = rest[1:j]
-		end = i + 1 + j + 1
-	} else {
-		n := 0
-		for n < len(rest) && (rest[n] == '_' || isAlnum(rest[n])) {
-			n++
-		}
-		name, end = rest[:n], i+1+n
+	braced := strings.HasPrefix(rest, "{")
+	if braced {
+		rest = rest[1:]
 	}
-	if !argName(name) {
-		return "", 0, false
+	n := 0
+	for n < len(rest) && (rest[n] == '_' || isAlnum(rest[n])) {
+		n++
 	}
-	return name, end, true
+	a.name = rest[:n]
+	if !argName(a.name) {
+		return argument{}, false
+	}
+	if !braced {
+		a.end = i + 1 + n
+		return a, true
+	}
+	length := closing(rest)
+	if length < 0 {
+		return argument{}, false
+	}
+	a.end = i + 2 + length + 1
+	carried := rest[n:length]
+	if carried == "" {
+		return a, true
+	}
+	for _, op := range argOps {
+		if word, ok := strings.CutPrefix(carried, op); ok {
+			a.op, a.word = op, word
+			return a, true
+		}
+	}
+	return argument{}, false
+}
+
+// closing is where the brace that ends a ${ is, given what follows the ${,
+// and -1 when there is none. A word may hold references of its own.
+func closing(s string) int {
+	depth := 0
+	for i := range len(s) {
+		switch {
+		case s[i] == '}' && depth == 0:
+			return i
+		case s[i] == '}':
+			depth--
+		case strings.HasPrefix(s[i:], "${"):
+			depth++
+		}
+	}
+	return -1
+}
+
+// value is what the reference comes to, and known is false when the file does
+// not say. A name no ARG declares has no value here but the one the reference
+// itself falls back on.
+//
+// Without its colon an operator asks whether the argument was given at all,
+// even as nothing. An empty value does not say which of the two it was, so
+// there it is not answered.
+func (a argument) value(args map[string]string, esc byte) (v string, known bool) {
+	v, declared := args[a.name]
+	op, colon := strings.CutPrefix(a.op, ":")
+	switch {
+	case op == "":
+		return v, declared
+	case declared && v == "" && !colon:
+		return "", false
+	case op == "-" && v == "":
+		return expand(a.word, args, esc), true
+	case op == "+" && v != "":
+		return expand(a.word, args, esc), true
+	case op == "?" && v == "":
+		return "", false
+	}
+	return v, declared
 }
 
 // argName reports whether s is spelled the way a build argument is: a letter
@@ -185,6 +298,10 @@ func argName(s string) bool {
 
 func isAlpha(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isSpace(c byte) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
 }
 
 func isAlnum(c byte) bool {

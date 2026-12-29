@@ -82,6 +82,8 @@ func anchorsIn(body ast.Node) map[string][]anchor {
 				out[name] = append(out[name], anchor{at: n.GetToken().Position.Offset, node: n.Value})
 			}
 			read(n.Value)
+		case *ast.TagNode:
+			read(n.Value)
 		case *ast.MappingNode:
 			for _, v := range n.Values {
 				read(v.Value)
@@ -166,13 +168,16 @@ func (f *File) Roots() [][]Entry {
 	return out
 }
 
-// resolve steps through anchors and aliases to the node carrying the value.
+// resolve steps through anchors, aliases and tags to the node carrying the
+// value. A tag says what type the value is of, and the text stays the same.
 // An alias naming an anchor the document does not have, or a chain that
 // loops, comes back as it was and reads as nothing.
 func (d *document) resolve(n ast.Node) ast.Node {
 	for range aliasDepth {
 		switch v := n.(type) {
 		case *ast.AnchorNode:
+			n = v.Value
+		case *ast.TagNode:
 			n = v.Value
 		case *ast.AliasNode:
 			target, ok := d.anchorFor(v)
