@@ -90,6 +90,9 @@ func TestBetweenHoldsBothEnds(t *testing.T) {
 				if front == "v" && (strings.HasPrefix(a.Version, "v") || strings.HasPrefix(b.Version, "v")) {
 					continue
 				}
+				// What stands on either side of the dash, already apart.
+				got, ok := between(front+a.Version, front+b.Version)
+				spantest.Check(t, "between "+front+a.Version+" and "+front+b.Version, got, ok, a, b)
 				for _, dash := range []string{" - ", "  -  "} {
 					requirement := front + a.Version + dash + front + b.Version
 					got, ok := Allows(requirement)
