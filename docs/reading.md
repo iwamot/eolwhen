@@ -81,7 +81,7 @@ Software endoflife.date does not track is passed over without a word, whatever v
 
 ## Runtime version files
 
-`.python-version`, `.nvmrc`, `.node-version`, `.ruby-version`, `.php-version`, `.go-version` and `.terraform-version` each name one runtime by their file name, and the `go` directive of a `go.mod` names Go the same way. A `.ruby-version` may name another implementation of Ruby in front of the version, as [a workflow's](#which-ruby) does. `.python-version` may name several versions, as pyenv allows; each gets its own row.
+`.python-version`, `.nvmrc`, `.node-version`, `.ruby-version`, `.php-version`, `.go-version` and `.terraform-version` each name one runtime by their file name, and the `go` directive of a `go.mod` names Go the same way. A `.ruby-version` may name another implementation of Ruby in front of the version, as [a workflow's](#which-ruby) does. `.python-version` may name several versions, as pyenv allows; each gets its own row. It may also name a range, as uv allows: `>=3.12,<3.13` or `==3.12.*` is read as the same specifier in a `pyproject.toml` is, and gets a row when the whole range sits inside one release cycle.
 
 ## Tool lists
 

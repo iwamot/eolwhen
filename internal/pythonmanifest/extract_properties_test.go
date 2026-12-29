@@ -78,27 +78,6 @@ func TestNameRuneIsALetterADigitOrASeparator(t *testing.T) {
 	}
 }
 
-// TestSplitTakesTheOperatorOffTheFront joins every operator, space and
-// version, with the v PEP 440 allows and without it. A version is trimmed
-// of space only behind an operator.
-func TestSplitTakesTheOperatorOffTheFront(t *testing.T) {
-	for _, op := range []string{"", "==", "===", "!=", ">", ">=", "<", "<=", "~="} {
-		for _, v := range []string{"4.2.0", "4", "4.2.*", "4.2.0b1", ""} {
-			for _, space := range []string{"", " ", "  "} {
-				if op == "" && space != "" {
-					continue
-				}
-				for _, written := range []string{v, "v" + v} {
-					clause := op + space + written
-					if gotOp, gotV := split(clause); gotOp != op || gotV != v {
-						t.Errorf("split(%q) = %q, %q; want %q, %q", clause, gotOp, gotV, op, v)
-					}
-				}
-			}
-		}
-	}
-}
-
 // TestPoetrySplitTakesTheOperatorOffTheFront joins every operator Poetry has
 // with every version.
 func TestPoetrySplitTakesTheOperatorOffTheFront(t *testing.T) {
@@ -107,18 +86,6 @@ func TestPoetrySplitTakesTheOperatorOffTheFront(t *testing.T) {
 			if gotOp, gotV := poetrySplit(op + v); gotOp != op || gotV != v {
 				t.Errorf("poetrySplit(%q) = %q, %q; want %q, %q", op+v, gotOp, gotV, op, v)
 			}
-		}
-	}
-}
-
-func TestComparisonRespellsEqualityAlone(t *testing.T) {
-	for _, op := range []string{"", "=", "==", "===", "!=", ">", ">=", "<", "<=", "~="} {
-		want := op
-		if op == "==" {
-			want = "="
-		}
-		if got := comparison(op); got != want {
-			t.Errorf("comparison(%q) = %q; want %q", op, got, want)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/iwamot/eolwhen/internal/decl"
+	"github.com/iwamot/eolwhen/internal/pep440"
 	"github.com/iwamot/eolwhen/internal/span"
 )
 
@@ -242,7 +243,7 @@ func poetryAllows(constraint string) (span.Span, bool) {
 			// comparison has turned == into =, and the version it is given
 			// has already been found to be numbers, so there is no way for it
 			// to refuse.
-			s, _ = s.Narrow(comparison(op), v)
+			s, _ = s.Narrow(pep440.Comparison(op), v)
 		}
 	}
 	if !s.Closed() {
