@@ -190,6 +190,22 @@ A label for a macOS or Xcode image may also ask for a machine: `macos-15-large`,
 
 The runner-image catalog holds the images GitHub offers and the ones it retired most recently, so a label retired longer ago — `ubuntu-18.04`, `windows-2019` — is reported as covered by no release cycle. A workflow still asking for one has already stopped running.
 
+### What an action takes for a version
+
+Each `setup-*` action is read by the syntax its own documentation gives:
+
+| Action | A version | A range | Follows releases |
+|---|---|---|---|
+| `setup-node` | `20`, `20.x`, `24-nightly`, `lts/iron` | yes | `latest`, `current`, `node`, `lts/*`, `lts/-1` |
+| `setup-python` | `3.12`, `3.13t`, `3.14-dev` | yes | |
+| `setup-go` | `1.25`, `go1.21`, `go1.21rc2` | yes | `stable`, `oldstable` |
+| `setup-java` | `21`, `15-ea`, `11.0.9.1` | yes | `latest` |
+| `setup-dotnet` | `8.0.x`, `8.0.4xx` | not documented | `latest` |
+| `setup-ruby` | `3.3`, `jruby-9.4` | no | `head`, `ruby` |
+| `setup-php` | `8.4` | no | `latest`, `highest`, `lowest`, `nightly`, `master`, `pre-installed` |
+
+A range is npm's, as in a `package.json`, and gets a row when the whole of it sits inside one release cycle: `~20.1` is Node.js 20, and `3.13.0-alpha - 3.13` is Python 3.13. Any other — `>=3.9`, `3.11 - 3.14`, `18.x || 20.x` — is set aside without a word, because which version comes out of it is the action's answer on the day it runs. `setup-dotnet` accepts a range and does not say what it installs for one, so every range there is set aside too. Its `latest` may be the newest of one line, which `dotnet-channel` names, and then that line is read. A `ruby-version` of `.ruby-version`, `.tool-versions` or `mise.toml` leaves the version to that file, which is read on its own.
+
 ### Versions written once and read elsewhere
 
 A version written once and referred to elsewhere is still read: a workflow that keeps it in `env:` under an anchor and writes `python-version: *python` in the step declares it at the step, which is the line to go and change. An anchor may be defined more than once, and an alias means the definition above it, as YAML says; one added further down does not reach back and change what an earlier reference meant.

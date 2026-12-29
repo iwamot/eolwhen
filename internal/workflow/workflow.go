@@ -12,12 +12,15 @@ package workflow
 import (
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/iwamot/eolwhen/internal/decl"
 	"github.com/iwamot/eolwhen/internal/image"
 	"github.com/iwamot/eolwhen/internal/python"
 	"github.com/iwamot/eolwhen/internal/ruby"
+	"github.com/iwamot/eolwhen/internal/semver"
+	"github.com/iwamot/eolwhen/internal/span"
 	"github.com/iwamot/eolwhen/internal/yamlfile"
 )
 
@@ -39,19 +42,59 @@ const Runners = "github-actions-runner-images"
 // JRuby and TruffleRuby as readily as Ruby, written jruby-9.4 where Ruby is
 // 3.3, and setup-python installs PyPy and GraalPy, so Engine reads which
 // implementation a version is of before the version is read.
+//
+// Channel is the input that says which line the word latest is the newest
+// of, which setup-dotnet has and the others do not.
+//
+// What an action takes for a version beside a version is its own as well,
+// and syntax says what that is for each, as its documentation gives it.
 var setups = map[string]struct {
 	Input   string
 	Product string
 	Names   string
-	Engine  engineOf
+	Channel string
+	syntax
 }{
-	"actions/setup-node":     {Input: "node-version", Product: "node"},
-	"actions/setup-python":   {Input: "python-version", Product: "python", Engine: python.Read},
-	"actions/setup-go":       {Input: "go-version", Product: "go"},
-	"actions/setup-dotnet":   {Input: "dotnet-version", Product: "dotnet"},
-	"actions/setup-java":     {Input: "java-version", Names: "distribution"},
-	"ruby/setup-ruby":        {Input: "ruby-version", Product: "ruby", Engine: ruby.Read},
-	"shivammathur/setup-php": {Input: "php-version", Product: "php"},
+	"actions/setup-node": {Input: "node-version", Product: "node", syntax: syntax{
+		// The name of a long-term line is written as nvm writes it.
+		Own:    regexp.MustCompile(`^lts/([a-z]+)$`),
+		Moving: regexp.MustCompile(`^(?:current|node|lts/-[0-9]+)$`),
+		Range:  semver.Allows,
+	}},
+	"actions/setup-python": {Input: "python-version", Product: "python", syntax: syntax{Engine: python.Read, Range: semver.Allows}},
+	"actions/setup-go": {Input: "go-version", Product: "go", syntax: syntax{
+		// go1.21rc2 is how Go itself writes 1.21.0-rc.2.
+		Own:    regexp.MustCompile(`^(?:go)?([0-9]+(?:\.[0-9]+)*)(?:(?:beta|rc)[0-9]+)?$`),
+		Moving: regexp.MustCompile(`^oldstable$`),
+		Range:  semver.Allows,
+	}},
+	// setup-dotnet lets a range through and documents none. What it installs
+	// for one is not the newest version in it, so none is read as one.
+	"actions/setup-dotnet": {Input: "dotnet-version", Product: "dotnet", Channel: "dotnet-channel", syntax: syntax{
+		Moving: regexp.MustCompile(`^(?:lts|sts)$`),
+		Range:  func(string) (span.Span, bool) { return span.Span{}, false },
+	}},
+	"actions/setup-java": {Input: "java-version", Names: "distribution", syntax: syntax{Range: semver.Allows}},
+	"ruby/setup-ruby":    {Input: "ruby-version", Product: "ruby", syntax: syntax{Engine: ruby.Read}},
+	"shivammathur/setup-php": {Input: "php-version", Product: "php", syntax: syntax{
+		Moving: regexp.MustCompile(`^(?:highest|lowest|nightly|master|pre-installed)$`),
+	}},
+}
+
+// syntax is what one action takes for a version beside the forms they all
+// take: a version, one left unfinished, and the words for the newest release.
+//
+// Engine reads which implementation a version is of, as ruby.Read does, and
+// is nil where there is one alone. Own matches the versions written the way
+// the runtime writes its own, the version to look up being its group. Moving
+// matches the words the action has for a release that moves. Range reads a
+// range of versions, ok being false for one that names no one stretch, and
+// is nil where the action takes no range.
+type syntax struct {
+	Engine func(string) (engine, version, reason string)
+	Own    *regexp.Regexp
+	Moving *regexp.Regexp
+	Range  func(string) (admits span.Span, ok bool)
 }
 
 // distributions are the builds of Java the catalog answers to under another
@@ -541,19 +584,28 @@ func step(entries []yamlfile.Entry, m matrix, vars env) found {
 	}
 	var parts []found
 	for _, e := range with {
-		if e.Key == setup.Input {
-			parts = append(parts, input(e, product, setup.Engine, m, vars))
+		if e.Key == setup.Input || e.Key == setup.Channel && asksForLatest(with, setup.Input) {
+			parts = append(parts, input(e, product, setup.syntax, m, vars))
 		}
 	}
 	return join(parts...)
 }
 
-// engineOf reads which implementation a version is of, as ruby.Read does.
-type engineOf func(string) (engine, version, reason string)
+// asksForLatest reports whether one of the versions an input holds is the
+// word latest. The channel beside it is about that word and no other: a step
+// asking for a version has its channel ignored.
+func asksForLatest(with []yamlfile.Entry, input string) bool {
+	e, ok := yamlfile.Find(with, input)
+	if !ok {
+		return false
+	}
+	text, _ := e.Scalar()
+	return slices.ContainsFunc(strings.Fields(text), func(v string) bool { return strings.EqualFold(v, "latest") })
+}
 
 // input reads a version input: the versions written in it, or, where it
 // stands for a matrix key or an env variable, the ones written there.
-func input(e yamlfile.Entry, product string, engine engineOf, m matrix, vars env) found {
+func input(e yamlfile.Entry, product string, s syntax, m matrix, vars env) found {
 	raw, ok := e.Scalar()
 	if !ok {
 		return found{}
@@ -563,21 +615,21 @@ func input(e yamlfile.Entry, product string, engine engineOf, m matrix, vars env
 		vs, named, listed = vars.lookup(strings.TrimSpace(raw))
 	}
 	if !named {
-		return versions(e, product, engine)
+		return versions(e, product, s)
 	}
 	if !listed {
 		return unread(e, product, oneLine(raw), "takes its version from an expression", false)
 	}
 	var parts []found
 	for _, v := range vs {
-		parts = append(parts, versions(v, product, engine))
+		parts = append(parts, versions(v, product, s))
 	}
 	return join(parts...)
 }
 
 // versions reads the versions a value holds. It may be a block of them, one
 // per line, which is how a workflow installs several at once.
-func versions(e yamlfile.Entry, product string, engine engineOf) found {
+func versions(e yamlfile.Entry, product string, s syntax) found {
 	text, ok := e.Scalar()
 	if !ok {
 		return found{}
@@ -585,26 +637,28 @@ func versions(e yamlfile.Entry, product string, engine engineOf) found {
 	var parts []found
 	for line := range strings.SplitSeq(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			parts = append(parts, oneVersion(e, line, product, engine))
+			parts = append(parts, oneVersion(e, line, product, s))
 		}
 	}
 	return join(parts...)
 }
 
 // oneVersion reads one version of the value e.
-func oneVersion(e yamlfile.Entry, text, product string, engine engineOf) found {
-	if engine != nil {
-		of, rest, reason := engine(text)
+func oneVersion(e yamlfile.Entry, text, product string, s syntax) found {
+	if s.Engine != nil {
+		of, rest, reason := s.Engine(text)
 		if reason != "" {
 			return unread(e, of, oneLine(rest), reason, true)
 		}
 		product, text = of, rest
 	}
-	v, reason, moving := version(text)
+	v, admits, reason, moving := s.version(text)
 	if reason != "" {
 		return unread(e, product, oneLine(text), reason, moving)
 	}
-	return declared(e, product, v)
+	out := declared(e, product, v)
+	out.ds[0].Allows = admits
+	return out
 }
 
 // installs reads the input that says which software a step installs, which
@@ -635,31 +689,72 @@ func installs(with []yamlfile.Entry, input string) (product string, unnamed foun
 	return name, found{}
 }
 
-// version turns a setup-* version input into a version, or says why it is
-// not one. A trailing wildcard segment is dropped, since 20.x and 1.21.x name
-// the cycle and leave the patch to the action. An input that is nothing but
-// a wildcard, or one of the words for the newest release, is a moving target
-// rather than a version left unread.
-func version(s string) (v, reason string, moving bool) {
-	if strings.Contains(s, "${{") {
-		return "", "takes its version from an expression", false
+// version turns a setup-* version input into a version, or into a range with
+// what it admits, or says why it is neither. A trailing wildcard segment is
+// dropped, since 20.x and 1.21.x name the cycle and leave the patch to the
+// action. An input that is nothing but a wildcard, or one of the words for
+// the newest release, is a moving target rather than a version left unread,
+// and so is a range that names no one stretch of versions: what the action
+// finds in it is the newest there is on the day.
+func (s syntax) version(text string) (v string, admits span.Span, reason string, moving bool) {
+	if strings.Contains(text, "${{") {
+		return "", span.Span{}, "takes its version from an expression", false
 	}
-	v = strings.TrimPrefix(s, "v")
+	word := strings.ToLower(text)
+	if newest.MatchString(word) || s.Moving != nil && s.Moving.MatchString(word) {
+		return "", span.Span{}, "names a moving target, not a version", true
+	}
+	if s.Own != nil {
+		if own := s.Own.FindStringSubmatch(word); own != nil {
+			return own[1], span.Span{}, "", false
+		}
+	}
+	v = strings.TrimPrefix(text, "v")
 	for {
 		base, last, found := cutLast(v)
-		if !found || (last != "x" && last != "*") {
+		if !found || !slices.Contains(wildcards, last) {
 			break
 		}
 		v = base
 	}
 	switch {
-	case v == "latest", v == "lts", v == "lts/*", v == "stable", v == "*":
-		return "", "names a moving target, not a version", true
-	case v == "" || v[0] < '0' || v[0] > '9':
-		return "", "is not a version", false
+	case slices.Contains(wildcards, v):
+		return "", span.Span{}, "names a moving target, not a version", true
+	case v != "" && v[0] >= '0' && v[0] <= '9' && !strings.ContainsAny(v, rangeMarks):
+		return rePreview.ReplaceAllString(v, "$1"), span.Span{}, "", false
+	case s.Range == nil || !semver.Is(text):
+		return "", span.Span{}, "is not a version", false
 	}
-	return v, "", false
+	if admits, ok := s.Range(fromRelease(text)); ok {
+		return text, admits, "", false
+	}
+	return "", span.Span{}, "names a range of versions, so the action decides which one", true
 }
+
+// newest are the words for the newest release, whichever action is given
+// one: some take one and some another, and none of them means anything else.
+var newest = regexp.MustCompile(`^(?:latest|stable|lts|lts/\*)$`)
+
+// wildcards are the ways a segment that is free to be anything is written.
+var wildcards = []string{"x", "X", "*"}
+
+// rangeMarks are what a range is written with and a version is not.
+const rangeMarks = " \t^~<>=|"
+
+// rePreview matches a line of versions with the build of it that is asked
+// for: 15-ea is Java 15 before its release, and 24-nightly the newest build
+// of Node.js 24. Each is supported for as long as the line it is built from.
+var rePreview = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)-.*$`)
+
+// reFloor matches a preview at the lower end of a range, with what is in
+// front of it.
+var reFloor = regexp.MustCompile(`^((?:\^|~|>=|>|=)?\s*v?[0-9]+\.[0-9]+\.[0-9]+)-[0-9A-Za-z.-]+`)
+
+// fromRelease is a range with the preview it starts at read as the release
+// that one leads to: 3.13.0-alpha - 3.13 starts within 3.13, as 3.13.0 - 3.13
+// does. One a range stops at is left, and the range with it: whether 3.13 is
+// in <3.13.0-rc.1 turns on whether previews are asked for.
+func fromRelease(text string) string { return reFloor.ReplaceAllString(text, "$1") }
 
 // oneLine folds a value onto one line, cutting it if it is long.
 //

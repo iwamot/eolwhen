@@ -205,7 +205,7 @@ func TestPredatingCarriesTheOldestCyclesDay(t *testing.T) {
 // Why a declaration reached no cycle.
 const (
 	noRange   = "names a range no version can be in"
-	aRange    = "names a range of versions rather than one, so the lockfile decides which one"
+	aRange    = "names a range of versions rather than one, so whatever installs it decides which one"
 	aVariant  = "names a variant or an alias, not a version"
 	aMajor    = "names a major line rather than a release cycle, so it follows the newest in that line"
 	unheardOf = "no release cycle covers this version"

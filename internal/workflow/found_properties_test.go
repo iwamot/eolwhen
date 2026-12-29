@@ -274,14 +274,14 @@ func versionsOf(product string) map[string][]string {
 func TestOneVersionIsOfTheProductOrOfTheEngineItNames(t *testing.T) {
 	e := entries(t, "a: 1")[0]
 	for text, want := range versionsOf("node") {
-		check(t, text, oneVersion(e, text, "node", nil), at(1, want...))
+		check(t, text, oneVersion(e, text, "node", syntax{}), at(1, want...))
 	}
 	for engine, prefixes := range map[string][]string{"ruby": {"", "ruby-"}, "jruby": {"jruby-"}} {
 		for _, prefix := range prefixes {
 			for text, want := range versionsOf(engine) {
-				check(t, prefix+text, oneVersion(e, prefix+text, "ruby", ruby.Read), at(1, want...))
+				check(t, prefix+text, oneVersion(e, prefix+text, "ruby", syntax{Engine: ruby.Read}), at(1, want...))
 			}
-			check(t, prefix+"head", oneVersion(e, prefix+"head", "ruby", ruby.Read), at(1, "!"+engine+" head names a development build, not a version (moving)"))
+			check(t, prefix+"head", oneVersion(e, prefix+"head", "ruby", syntax{Engine: ruby.Read}), at(1, "!"+engine+" head names a development build, not a version (moving)"))
 		}
 	}
 }
@@ -294,13 +294,13 @@ func TestVersionsReadsALineEach(t *testing.T) {
 	for a, first := range table {
 		for b, second := range table {
 			text := "x: 1\na: \"" + a + "\\n\\n  " + b + "  \\n\""
-			check(t, text, versions(entries(t, text)[1], "node", nil), ordered(at(2, first...), at(2, second...)))
+			check(t, text, versions(entries(t, text)[1], "node", syntax{}), ordered(at(2, first...), at(2, second...)))
 		}
 	}
 	for _, text := range []string{"a: [20]", "a: {b: 20}", "a:"} {
-		check(t, text, versions(entries(t, text)[0], "node", nil), nil)
+		check(t, text, versions(entries(t, text)[0], "node", syntax{}), nil)
 	}
-	check(t, "engine", versions(entries(t, "a: \"3.3\\njruby-9.4\"")[0], "ruby", ruby.Read), at(1, "ruby 3.3", "jruby 9.4"))
+	check(t, "engine", versions(entries(t, "a: \"3.3\\njruby-9.4\"")[0], "ruby", syntax{Engine: ruby.Read}), at(1, "ruby 3.3", "jruby 9.4"))
 }
 
 // TestInputIsReadWhereTheVersionIsWritten writes every version in the field,
@@ -320,13 +320,32 @@ func TestInputIsReadWhereTheVersionIsWritten(t *testing.T) {
 			{"' " + key + " '", ordered(at(1, "node 1"), at(2, want...))},
 		} {
 			e := entries(t, "\n\n\n\na: "+c.field)[0]
-			check(t, c.field, input(e, "node", nil, m, vars), c.want)
+			check(t, c.field, input(e, "node", syntax{}, m, vars), c.want)
 		}
 	}
 	for _, field := range []string{key, variable, "${{ inputs.v }}", "v" + key} {
-		check(t, field, input(entries(t, "a: "+field)[0], "node", nil, nil, nil), at(1, "!node "+field+" takes its version from an expression"))
+		check(t, field, input(entries(t, "a: "+field)[0], "node", syntax{}, nil, nil), at(1, "!node "+field+" takes its version from an expression"))
 	}
-	check(t, "a list", input(entries(t, "a: [20]")[0], "node", nil, nil, nil), nil)
+	check(t, "a list", input(entries(t, "a: [20]")[0], "node", syntax{}, nil, nil), nil)
+}
+
+// TestAsksForLatestIsTheWordAlone writes the versions of a step a line each.
+func TestAsksForLatestIsTheWordAlone(t *testing.T) {
+	for _, a := range []string{"latest", "LATEST", "8.0", "latest-8", ""} {
+		for _, b := range []string{"latest", "9.x", ""} {
+			with := entries(t, "v: \""+a+"\\n"+b+"\"")
+			want := strings.EqualFold(a, "latest") || b == "latest"
+			if got := asksForLatest(with, "v"); got != want {
+				t.Errorf("asksForLatest of %q and %q = %v; want %v", a, b, got, want)
+			}
+			if asksForLatest(with, "other") {
+				t.Errorf("asksForLatest of an input that is not there is true")
+			}
+		}
+	}
+	if asksForLatest(entries(t, "v: [latest]"), "v") {
+		t.Error("asksForLatest of a list is true")
+	}
 }
 
 func TestInstallsNamesTheBuildOrSaysWhyNot(t *testing.T) {
@@ -365,6 +384,10 @@ var used = map[string][]string{
 	"{uses: actions/setup-go@v5, env: {V: 1.22}, with: {go-version: '${{ env.V }}'}}":      {"go 1.22"},
 	"{uses: actions/setup-go@v5, with: {go-version: '${{ env.OUTER }}'}}":                  {"go 1.21"},
 	"{uses: actions/setup-dotnet@v4, with: {dotnet-version: '" + missingMatrix + "'}}":     {"!dotnet " + missingMatrix + " takes its version from an expression"},
+	"{uses: actions/setup-dotnet@v4, with: {dotnet-version: latest, dotnet-channel: 8.0}}": {"dotnet 8.0", "!dotnet latest " + moves + " (moving)"},
+	"{uses: actions/setup-dotnet@v4, with: {dotnet-channel: LTS, dotnet-version: 9.0}}":    {"dotnet 9.0"},
+	"{uses: actions/setup-dotnet@v4, with: {dotnet-channel: 6.0}}":                         nil,
+	"{uses: actions/setup-python@v6, with: {python-version: '>=3.9'}}":                     {"!python >=3.9 " + inRange + " (moving)"},
 	"{uses: actions/setup-node@v4, with: {cache: npm}}":                                    nil,
 	"{uses: actions/setup-node@v4, with: hello}":                                           nil,
 	"{uses: actions/setup-node@v4}":                                                        nil,
