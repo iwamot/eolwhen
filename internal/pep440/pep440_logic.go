@@ -1,0 +1,111 @@
+// Package pep440 reads a Python version specifier, the comparisons a
+// pyproject.toml, a requirements.txt and a .python-version name a range with.
+package pep440
+
+import (
+	"strings"
+
+	"github.com/iwamot/eolwhen/internal/span"
+)
+
+// Allows reads what a version specifier lets a package be: the lowest
+// version it admits, and the first version past it.
+//
+// ok is false when the specifier leaves the upper end open, names no version
+// at all, or uses an operator that does not narrow a range to one stretch.
+// There is no range to place then, and no version either: a package allowed
+// to be anything from 4.2 upwards will be whatever the resolver picked,
+// which is written in the lockfile and not here.
+func Allows(specifier string) (span.Span, bool) {
+	var s span.Span
+	for clause := range strings.SplitSeq(specifier, ",") {
+		var ok bool
+		if s, ok = narrow(s, strings.TrimSpace(clause)); !ok {
+			return span.Span{}, false
+		}
+	}
+	if !s.Closed() {
+		return span.Span{}, false
+	}
+	return s, true
+}
+
+// narrow is a range with one more clause holding, ok being false for one
+// this does not read. PEP 440 gives every clause an operator, so a version
+// standing on its own is not one.
+func narrow(s span.Span, clause string) (narrowed span.Span, ok bool) {
+	op, v := split(clause)
+	if op == "" {
+		return span.Span{}, false
+	}
+	if line, wild := strings.CutSuffix(v, ".*"); wild {
+		// A wildcard names a line of versions rather than a version, which
+		// is a range already: ==4.2.* runs from 4.2 to 4.3. Only equality
+		// may carry one, which is PEP 440's own rule.
+		if op != "==" {
+			return span.Span{}, false
+		}
+		ceiling, ok := span.Next(line)
+		return s.AtLeast(line).Under(ceiling), ok
+	}
+	// Everything below is arithmetic on a version, so a specifier that is
+	// not one — a pre-release, a local version — is given up on here rather
+	// than in each branch. An exclusion is checked too, though it is not
+	// used: a clause that names no version is not a specifier to read the
+	// rest of.
+	if !span.Numeric(v) {
+		return span.Span{}, false
+	}
+	switch op {
+	case "!=":
+		// Excluding one version leaves the rest of its line, and a cycle is
+		// a line of versions, so the cycles the range reaches are the same
+		// with it or without it.
+		return s, true
+	case "~=":
+		// PEP 440 gives a compatible release at least two segments: ~=4
+		// would hold nothing in front of the one it frees.
+		if !strings.Contains(v, ".") {
+			return span.Span{}, false
+		}
+		// A compatible release holds everything but the last segment given:
+		// ~=4.2.0 is every 4.2.x and ~=4.2 every 4.x.
+		ceiling, ok := span.AfterLine(v)
+		return s.AtLeast(v).Under(ceiling), ok
+	case "==", "<=":
+		// PEP 440 pads the shorter version with zeros.
+		v = span.Padded(v)
+	}
+	return s.Narrow(Comparison(op), v)
+}
+
+// Is reports whether a text is written as a specifier, which starts with an
+// operator, rather than as a version or a word.
+func Is(text string) bool {
+	op, _ := split(text)
+	return op != ""
+}
+
+// Comparison spells an operator the way Narrow reads it, which differs for
+// equality alone: both of Python's manifests write == where the comparisons
+// every manifest shares write =. The rest keep their spelling, and the ones
+// that name no one stretch of versions — an exclusion, an arbitrary equality
+// — are refused there.
+func Comparison(op string) string {
+	if op == "==" {
+		return "="
+	}
+	return op
+}
+
+// split reads one clause as its operator and its version. A version may
+// carry the v PEP 440 allows in front of it, which is not part of the
+// number.
+func split(clause string) (op, v string) {
+	for _, o := range []string{"===", "==", "!=", ">=", "<=", "~=", ">", "<"} {
+		if rest, found := strings.CutPrefix(clause, o); found {
+			return o, strings.TrimPrefix(strings.TrimSpace(rest), "v")
+		}
+	}
+	return "", strings.TrimPrefix(clause, "v")
+}
