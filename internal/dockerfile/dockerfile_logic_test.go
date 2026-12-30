@@ -50,7 +50,7 @@ func TestExtract(t *testing.T) {
 FROM --platform=$BUILDPLATFORM python:${VERSION}-buster AS build
 RUN pip install .
 FROM build AS test
-FROM node:latest
+FROM node:latest@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
 FROM scratch
 FROM $BASE
 `),
