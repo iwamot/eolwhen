@@ -85,7 +85,7 @@ func (s Source) String() string {
 // Those are not lines to go and look at — the version is settled somewhere
 // else on purpose, and the reason says where — so they are set aside like
 // software the catalog does not track, and --verbose accounts for them.
-// Reporting them was what filled the output with lines nobody could act on.
+// Reporting them would fill the output with lines nobody could act on.
 type Unreadable struct {
 	Source    Source
 	Ecosystem string

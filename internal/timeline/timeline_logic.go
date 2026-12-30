@@ -220,8 +220,8 @@ func Distance(now time.Time, f Finding) string {
 //
 // An expired row also says where to move: the oldest newer cycle still
 // supported, as → 3.11 after what it names. The column is there only when
-// some row has one, so a table with nothing expired reads as it did before
-// the column existed, and a row with nothing to move to leaves it blank.
+// some row has one, so a table with nothing expired is without it, and a row
+// with nothing to move to leaves it blank.
 //
 // One row is one release cycle, however many lines declared it. What the
 // reader has to deal with is that Debian 11 stops getting security fixes,

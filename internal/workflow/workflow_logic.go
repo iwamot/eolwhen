@@ -178,7 +178,7 @@ func imageOf(label string) string {
 // is: a family, then either a version or the word latest. A custom pool is
 // free to start with the same word — ubuntu-x64-small, ubuntu-slim are real
 // ones — so the family alone does not settle it, and reading those as
-// versions is what filled the output with labels that were never versions.
+// versions would fill the output with labels that are not versions.
 func hosted(label string) bool {
 	for _, f := range families {
 		rest, ok := strings.CutPrefix(label, f+"-")
