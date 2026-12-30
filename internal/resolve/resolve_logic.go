@@ -395,7 +395,7 @@ func unmatched(p catalog.Product, d decl.Decl) (reason string, moving bool) {
 // the tag names a cycle without giving a number; it costs nothing elsewhere,
 // since a version number matches no codename.
 func match(p catalog.Product, v string) (string, bool) {
-	if name, ok := cycle.Match(v, p.Cycles()); ok {
+	if name, ok := cycle.Match(cycle.Release(v), p.Cycles()); ok {
 		return name, true
 	}
 	if r, ok := p.ByCodename(v); ok {
@@ -411,7 +411,7 @@ func below(d decl.Decl, oldest string) bool {
 	if d.Allows.Closed() {
 		return d.Allows.Precedes(oldest)
 	}
-	return cycle.Before(d.Version, oldest)
+	return cycle.Before(cycle.Release(d.Version), oldest)
 }
 
 // reach finds the cycle a declaration lands in: the one its version belongs

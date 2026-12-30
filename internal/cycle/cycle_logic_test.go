@@ -48,6 +48,49 @@ func TestMatch(t *testing.T) {
 	}
 }
 
+func TestRelease(t *testing.T) {
+	for _, tt := range []struct {
+		v, want string
+	}{
+		// As Go, PostgreSQL, Python, PHP, Ruby, Redis and pyenv write them.
+		{"1.21rc2", "1.21"},
+		{"1.18beta1", "1.18"},
+		{"17beta1", "17"},
+		{"9.5-alpha1", "9.5"},
+		{"3.13.0rc2", "3.13.0"},
+		{"3.14.0a1", "3.14.0"},
+		{"3.14.0b4", "3.14.0"},
+		{"8.4.0RC1", "8.4.0"},
+		{"3.4.0-rc1", "3.4.0"},
+		{"7.2-rc", "7.2"},
+		{"3.13-dev", "3.13"},
+		// As semantic versioning and RubyGems write them.
+		{"1.9.0-rc.1", "1.9.0"},
+		{"7.1.0.rc1", "7.1.0"},
+		{"7.1.0.beta1", "7.1.0"},
+		{"1.21", "1.21"},
+		{"22", "22"},
+		{"3.10.2", "3.10.2"},
+		// A letter that marks something else.
+		{"1.1.1a", "1.1.1a"},
+		{"2.7.18-slim", "2.7.18-slim"},
+		{"8u402", "8u402"},
+		{"3.5-sp1", "3.5-sp1"},
+		{"13t", "13t"},
+		{"3.14-alpine", "3.14-alpine"},
+		{"1.21rc2-custom", "1.21rc2-custom"},
+		{"macos-15", "macos-15"},
+		{"beta", "beta"},
+		{"rc1", "rc1"},
+		{".rc1", ".rc1"},
+		{"", ""},
+	} {
+		if got := Release(tt.v); got != tt.want {
+			t.Errorf("Release(%q) = %q, want %q", tt.v, got, tt.want)
+		}
+	}
+}
+
 func TestSegments(t *testing.T) {
 	for _, tt := range []struct {
 		s    string
