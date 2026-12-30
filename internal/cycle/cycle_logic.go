@@ -3,6 +3,7 @@
 package cycle
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -41,6 +42,21 @@ func Match(v string, cycles []string) (string, bool) {
 		}
 	}
 	return best, bestLen > 0
+}
+
+// prerelease is a version written up to a mark that puts it before a release:
+// Go's 1.21rc2, PostgreSQL's 17beta1, pyenv's 3.13-dev.
+var prerelease = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)*)[-._]?(?:(?:alpha|beta|rc|dev)[-._]?[0-9]*|[ab][0-9]+)$`)
+
+// Release is the release a version leads up to, which is itself for a version
+// that is no pre-release. A pre-release belongs to the cycle of the release it
+// was made for: 17beta1 is PostgreSQL 17 before it was finished, and support
+// for it did not outlast that cycle.
+func Release(v string) string {
+	if m := prerelease.FindStringSubmatch(v); m != nil {
+		return m[1]
+	}
+	return v
 }
 
 // segments splits a version on dots. An empty string, or one that splits to

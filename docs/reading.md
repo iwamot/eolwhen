@@ -26,6 +26,8 @@ Nothing the file itself held is passed on. A parser's own message quotes the lin
 
 A version reaches its release cycle by dot-separated segments, not by string prefix: `3.10.2` reaches Python's 3.10 cycle and never its 3.1 cycle, which expired in 2012. Versions are read as they are written, quoted or not. A workflow that says `python-version: 3.10` means the 3.10 line, and reading it as a number would make it 3.1, which is a different Python.
 
+A pre-release reaches the cycle of the release it was made for: `postgres:17beta1` is PostgreSQL 17, and `go 1.21rc2` is Go 1.21. A row for one shows the end of that cycle, and never a day the pre-release itself stopped being supported, because endoflife.date publishes none.
+
 A tag that names a codename instead of a number is resolved through the codename endoflife.date publishes, so `FROM debian:buster` reads as Debian 10 and `FROM ubuntu:jammy` as Ubuntu 22.04. A codename is read as one of the software the line is about, so a word another product also uses changes nothing: OPNsense has a Noble as well, and `ubuntu:noble` is Ubuntu 24.04. The same word is what nvm writes in `.nvmrc` as `lts/hydrogen`, which is Node.js 18.
 
 A tag that names only a major line — `redis:7`, or `python-version: 3` — is not a version but a rule for following one: the image moves to the next 7.x the day it exists. It gets no row, because a date that changes on its own is not a date this tool can put on a timeline. Neither does `:latest`, `ubuntu-latest`, or a tool pinned to `stable`: those lines follow the newest release on purpose, so there is nothing wrong with them and nothing to go and change. They are set aside without a word, because a complaint nobody can act on is what buries the rows that matter.

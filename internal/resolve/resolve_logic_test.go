@@ -411,6 +411,9 @@ func TestMatch(t *testing.T) {
 		{debian, "bookworm", "12", true},
 		{debian, "12.4", "12", true},
 		{runners, "macos-13", "macos-13", true},
+		{redis, "7.0-rc1", "7.0", true},
+		{debian, "12rc1", "12", true},
+		{redis, "7rc1", "", false},
 		{redis, "6", "", false},
 		{redis, "", "", false},
 	} {
@@ -428,6 +431,8 @@ func TestBelow(t *testing.T) {
 	}{
 		{decl.Decl{Version: "3.2"}, "4.0", true},
 		{decl.Decl{Version: "4.0"}, "4.0", false},
+		{decl.Decl{Version: "3.2rc1"}, "4.0", true},
+		{decl.Decl{Version: "4.0rc1"}, "4.0", false},
 		{decl.Decl{Version: "beta"}, "4.0", false},
 		{decl.Decl{Version: "5.0", Allows: span.Span{From: "3.2", Below: "4"}}, "4.0", true},
 		{decl.Decl{Version: "3.2", Allows: span.Span{From: "3.2", Below: "5"}}, "4.0", false},
