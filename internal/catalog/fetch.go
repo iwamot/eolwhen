@@ -25,6 +25,7 @@ func Fetch() (Catalog, error) {
 	if err != nil {
 		return Catalog{}, noAnswer(err)
 	}
+	// The body is read by then, so a failure to close it changes nothing.
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
