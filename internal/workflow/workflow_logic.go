@@ -32,6 +32,7 @@ const Runners = "github-actions-runner-images"
 // version, and what says which software that is a version of.
 type setup struct {
 	Input   string
+	Beside  string
 	Product string
 	Names   string
 	Channel string
@@ -52,6 +53,9 @@ type setup struct {
 // JRuby and TruffleRuby as readily as Ruby, written jruby-9.4 where Ruby is
 // 3.3, and setup-python installs PyPy and GraalPy, so Engine reads which
 // implementation a version is of before the version is read.
+//
+// Beside is a second input that carries versions of the same software, which
+// setup-dotnet has for the runtimes it installs without their SDK.
 //
 // Channel is the input that says which line the word latest is the newest
 // of, which setup-dotnet has and the others do not.
@@ -74,7 +78,7 @@ var setups = map[string]setup{
 	}},
 	// setup-dotnet lets a range through and documents none. What it installs
 	// for one is not the newest version in it, so none is read as one.
-	"actions/setup-dotnet": {Input: "dotnet-version", Product: "dotnet", Channel: "dotnet-channel", syntax: syntax{
+	"actions/setup-dotnet": {Input: "dotnet-version", Beside: "dotnet-runtime", Product: "dotnet", Channel: "dotnet-channel", syntax: syntax{
 		Moving: regexp.MustCompile(`^(?:lts|sts)$`),
 		Range:  unreadRange,
 	}},
@@ -137,15 +141,18 @@ func (s syntax) admits(text string) (admits span.Span, ok bool) {
 // distributions are the builds of Java the catalog answers to under another
 // name than the one setup-java writes. It answers to most of them already —
 // temurin is eclipse-temurin and corretto is amazon-corretto by upstream's
-// own aliases — so what is here is the two it has no alias for. The value is
-// a closed vocabulary the action defines, which is what makes translating it
-// a reading rather than a guess.
+// own aliases — so what is here is the ones it has no alias for, and graalvm,
+// which is Oracle GraalVM to setup-java and GraalVM Community to the catalog.
+// The value is a closed vocabulary the action defines, which is what makes
+// translating it a reading rather than a guess.
 //
 // A distribution this does not name is handed on as it was written, and
 // whether anything is known about it is the catalog's to say.
 var distributions = map[string]string{
-	"microsoft": "microsoft-build-of-openjdk",
-	"oracle":    "oracle-jdk",
+	"graalvm":           "oracle-graalvm",
+	"graalvm-community": "graalvm-ce",
+	"microsoft":         "microsoft-build-of-openjdk",
+	"oracle":            "oracle-jdk",
 }
 
 // families are the runner images GitHub hosts. A label outside them names
@@ -585,12 +592,27 @@ func steps(e yamlfile.Entry, m matrix, vars env) found {
 		return found{}
 	}
 	var parts []found
-	for _, item := range items {
+	for _, item := range ungrouped(items) {
 		if entries, ok := item.Mapping(); ok {
 			parts = append(parts, step(entries, m, vars.with(entries)))
 		}
 	}
 	return join(parts...)
+}
+
+// ungrouped is the items of a list of steps, each group that runs at once
+// followed by the steps its parallel: holds. A group holds steps and no group
+// of its own, so nothing deeper is opened.
+func ungrouped(items []yamlfile.Entry) []yamlfile.Entry {
+	var out []yamlfile.Entry
+	for _, item := range items {
+		out = append(out, item)
+		entries, _ := item.Mapping()
+		group, _ := yamlfile.Find(entries, "parallel")
+		grouped, _ := group.Sequence()
+		out = append(out, grouped...)
+	}
+	return out
 }
 
 // step reads the version a setup-* action is told to install. The action name
@@ -608,20 +630,35 @@ func step(entries []yamlfile.Entry, m matrix, vars env) found {
 	}
 	var parts []found
 	for _, e := range with {
-		if e.Key == action.Input || e.Key == action.Channel && asksForLatest(with, action.Input) {
+		if action.reads(e.Key, with) {
 			parts = append(parts, input(e, product, action.syntax, m, vars))
 		}
 	}
 	return join(parts...)
 }
 
+// reads reports whether an input says a version the action installs. The
+// channel says one only where the word latest is asked for.
+func (s setup) reads(key string, with []yamlfile.Entry) bool {
+	switch key {
+	case "":
+		return false
+	case s.Input, s.Beside:
+		return true
+	case s.Channel:
+		return asksForLatest(with, s.Input) || asksForLatest(with, s.Beside)
+	}
+	return false
+}
+
 // setupOf is the setup-* action a step uses, and what it is given. ok is
-// false for any other step, and for one that gives the action nothing.
+// false for any other step, and for one that gives the action nothing. GitHub
+// finds an action whatever the case its name is written in.
 func setupOf(step []yamlfile.Entry) (action setup, with []yamlfile.Entry, ok bool) {
 	usesEntry, _ := yamlfile.Find(step, "uses")
 	uses, _ := usesEntry.Scalar()
 	name, _, _ := strings.Cut(uses, "@")
-	action, known := setups[name]
+	action, known := setups[strings.ToLower(name)]
 	withEntry, _ := yamlfile.Find(step, "with")
 	with, given := withEntry.Mapping()
 	if !known || !given {
