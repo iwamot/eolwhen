@@ -570,19 +570,19 @@ func TestSteps(t *testing.T) {
 // A step, a group of two of them, a group of that group, and a group that
 // holds no steps.
 var (
-	oneStep     = yamlfile.Entry{Line: 1, Kind: yamlfile.Mapping}
-	anotherStep = yamlfile.Entry{Line: 2, Kind: yamlfile.Mapping}
-	group       = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{oneStep, anotherStep}}}}
-	nestedGroup = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{group}}}}
-	textGroup   = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.Text, Text: "x"}}}
+	firstStep      = yamlfile.Entry{Line: 1, Kind: yamlfile.Mapping}
+	secondStep     = yamlfile.Entry{Line: 2, Kind: yamlfile.Mapping}
+	parallelSteps  = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{firstStep, secondStep}}}}
+	nestedParallel = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{parallelSteps}}}}
+	parallelText   = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.Text, Text: "x"}}}
 )
 
 func TestUngrouped(t *testing.T) {
 	for _, tt := range []struct{ items, want []yamlfile.Entry }{
-		{[]yamlfile.Entry{oneStep, {Kind: yamlfile.Text, Text: "x"}}, []yamlfile.Entry{oneStep, {Kind: yamlfile.Text, Text: "x"}}},
-		{[]yamlfile.Entry{group, oneStep}, []yamlfile.Entry{group, oneStep, anotherStep, oneStep}},
-		{[]yamlfile.Entry{nestedGroup}, []yamlfile.Entry{nestedGroup, group}},
-		{[]yamlfile.Entry{textGroup}, []yamlfile.Entry{textGroup}},
+		{[]yamlfile.Entry{firstStep, {Kind: yamlfile.Text, Text: "x"}}, []yamlfile.Entry{firstStep, {Kind: yamlfile.Text, Text: "x"}}},
+		{[]yamlfile.Entry{parallelSteps, firstStep}, []yamlfile.Entry{parallelSteps, firstStep, secondStep, firstStep}},
+		{[]yamlfile.Entry{nestedParallel}, []yamlfile.Entry{nestedParallel, parallelSteps}},
+		{[]yamlfile.Entry{parallelText}, []yamlfile.Entry{parallelText}},
 		{nil, nil},
 	} {
 		if got := ungrouped(tt.items); !reflect.DeepEqual(got, tt.want) {
