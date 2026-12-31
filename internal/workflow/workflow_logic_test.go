@@ -557,11 +557,36 @@ func TestSteps(t *testing.T) {
 				{Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "node-version", Kind: yamlfile.Text, Text: "${{ env.NODE_VERSION }}"}}},
 			}},
 		}}, nil, variables, found{ds: []decl.Decl{{Product: "node", Version: "18", Source: decl.Source{Line: 5}}, {Product: "node", Version: "20", Source: decl.Source{Line: 2}}}}},
+		{yamlfile.Entry{Kind: yamlfile.List, Under: []yamlfile.Entry{{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-node@v7"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "node-version", Kind: yamlfile.Text, Line: 7, Text: "18"}}}}}}}}}}}, nil, nil, found{ds: []decl.Decl{{Product: "node", Version: "18", Source: decl.Source{Line: 7}}}}},
 		{yamlfile.Entry{Kind: yamlfile.Mapping}, nil, nil, found{}},
 		{yamlfile.Entry{}, nil, nil, found{}},
 	} {
 		if got := steps(tt.e, tt.m, tt.vars); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("steps(%+v, %+v, %+v) = %+v, want %+v", tt.e, tt.m, tt.vars, got, tt.want)
+		}
+	}
+}
+
+// A step, a group of two of them, a group of that group, and a group that
+// holds no steps.
+var (
+	oneStep     = yamlfile.Entry{Line: 1, Kind: yamlfile.Mapping}
+	anotherStep = yamlfile.Entry{Line: 2, Kind: yamlfile.Mapping}
+	group       = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{oneStep, anotherStep}}}}
+	nestedGroup = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.List, Under: []yamlfile.Entry{group}}}}
+	textGroup   = yamlfile.Entry{Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "parallel", Kind: yamlfile.Text, Text: "x"}}}
+)
+
+func TestUngrouped(t *testing.T) {
+	for _, tt := range []struct{ items, want []yamlfile.Entry }{
+		{[]yamlfile.Entry{oneStep, {Kind: yamlfile.Text, Text: "x"}}, []yamlfile.Entry{oneStep, {Kind: yamlfile.Text, Text: "x"}}},
+		{[]yamlfile.Entry{group, oneStep}, []yamlfile.Entry{group, oneStep, anotherStep, oneStep}},
+		{[]yamlfile.Entry{nestedGroup}, []yamlfile.Entry{nestedGroup, group}},
+		{[]yamlfile.Entry{textGroup}, []yamlfile.Entry{textGroup}},
+		{nil, nil},
+	} {
+		if got := ungrouped(tt.items); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("ungrouped(%+v) = %+v, want %+v", tt.items, got, tt.want)
 		}
 	}
 }
@@ -581,6 +606,11 @@ func TestStep(t *testing.T) {
 			found{[]decl.Decl{{Product: "dotnet", Version: "6.0", Source: decl.Source{Line: 2}}}, []decl.Unreadable{{Product: "dotnet", Text: "latest", Reason: "names a moving target, not a version", Moving: true, Source: decl.Source{Line: 1}}}}},
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-dotnet@v5"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "dotnet-version", Kind: yamlfile.Text, Line: 1, Text: "8.0.x"}, {Key: "dotnet-channel", Kind: yamlfile.Text, Line: 2, Text: "6.0"}}}}, nil, nil,
 			found{ds: []decl.Decl{{Product: "dotnet", Version: "8.0", Source: decl.Source{Line: 1}}}}},
+		// The runtimes installed beside the SDK are .NET as well.
+		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-dotnet@v6"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "dotnet-version", Kind: yamlfile.Text, Line: 1, Text: "10.0.x"}, {Key: "dotnet-runtime", Kind: yamlfile.Text, Line: 2, Text: "8.0.x\n9.0.x"}}}}, nil, nil,
+			found{ds: []decl.Decl{{Product: "dotnet", Version: "10.0", Source: decl.Source{Line: 1}}, {Product: "dotnet", Version: "8.0", Source: decl.Source{Line: 2}}, {Product: "dotnet", Version: "9.0", Source: decl.Source{Line: 2}}}}},
+		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-dotnet@v6"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "dotnet-runtime", Kind: yamlfile.Text, Line: 1, Text: "latest"}, {Key: "dotnet-channel", Kind: yamlfile.Text, Line: 2, Text: "8.0"}}}}, nil, nil,
+			found{[]decl.Decl{{Product: "dotnet", Version: "8.0", Source: decl.Source{Line: 2}}}, []decl.Unreadable{{Product: "dotnet", Text: "latest", Reason: "names a moving target, not a version", Moving: true, Source: decl.Source{Line: 1}}}}},
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-java@v4"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "java-version", Kind: yamlfile.Text, Line: 1, Text: "17"}, {Key: "distribution", Kind: yamlfile.Text, Line: 2, Text: "oracle"}}}}, nil, nil,
 			found{ds: []decl.Decl{{Product: "oracle-jdk", Version: "17", Source: decl.Source{Line: 1}}}}},
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-java@v4"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "java-version", Kind: yamlfile.Text, Line: 1, Text: "17"}, {Key: "distribution", Kind: yamlfile.Text, Line: 2, Text: "${{ matrix.d }}"}}}}, nil, nil,
@@ -594,6 +624,29 @@ func TestStep(t *testing.T) {
 	}
 }
 
+func TestReads(t *testing.T) {
+	for _, tt := range []struct {
+		s    setup
+		key  string
+		with []yamlfile.Entry
+		want bool
+	}{
+		{node, "node-version", nil, true},
+		{node, "cache", nil, false},
+		{node, "", nil, false},
+		{node, "dotnet-runtime", nil, false},
+		{setups["actions/setup-dotnet"], "dotnet-version", nil, true},
+		{setups["actions/setup-dotnet"], "dotnet-runtime", nil, true},
+		{setups["actions/setup-dotnet"], "dotnet-channel", nil, false},
+		{setups["actions/setup-dotnet"], "dotnet-channel", []yamlfile.Entry{{Key: "dotnet-version", Kind: yamlfile.Text, Text: "latest"}}, true},
+		{setups["actions/setup-dotnet"], "dotnet-channel", []yamlfile.Entry{{Key: "dotnet-runtime", Kind: yamlfile.Text, Text: "latest"}}, true},
+	} {
+		if got := tt.s.reads(tt.key, tt.with); got != tt.want {
+			t.Errorf("%+v.reads(%q, %+v) = %v, want %v", tt.s, tt.key, tt.with, got, tt.want)
+		}
+	}
+}
+
 func TestSetupOf(t *testing.T) {
 	for _, tt := range []struct {
 		step   []yamlfile.Entry
@@ -602,6 +655,7 @@ func TestSetupOf(t *testing.T) {
 		ok     bool
 	}{
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-node@v4"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "a"}}}}, node, []yamlfile.Entry{{Key: "a"}}, true},
+		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "Actions/Setup-Node@v7"}, {Key: "with", Kind: yamlfile.Mapping, Under: []yamlfile.Entry{{Key: "a"}}}}, node, []yamlfile.Entry{{Key: "a"}}, true},
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "ruby/setup-ruby"}, {Key: "with", Kind: yamlfile.Mapping}}, rubies, nil, true},
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/setup-node@v4"}}, setup{}, nil, false},
 		{[]yamlfile.Entry{{Key: "uses", Kind: yamlfile.Text, Text: "actions/checkout@v4"}, {Key: "with", Kind: yamlfile.Mapping}}, setup{}, nil, false},
@@ -720,6 +774,9 @@ func TestInstalls(t *testing.T) {
 	}{
 		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text, Text: " Microsoft "}}, "d", "microsoft-build-of-openjdk", found{}},
 		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text, Text: "oracle"}}, "d", "oracle-jdk", found{}},
+		// setup-java's graalvm is Oracle's, and the catalog's is the Community one.
+		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text, Text: "graalvm"}}, "d", "oracle-graalvm", found{}},
+		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text, Text: "graalvm-community"}}, "d", "graalvm-ce", found{}},
 		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text, Text: "corretto"}}, "d", "corretto", found{}},
 		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text, Line: 2, Text: "${{ x }}"}}, "d", "", found{us: []decl.Unreadable{{Text: "${{ x }}", Reason: "takes its distribution from an expression", Source: decl.Source{Line: 2}}}}},
 		{[]yamlfile.Entry{{Key: "d", Kind: yamlfile.Text}}, "d", "", found{}},

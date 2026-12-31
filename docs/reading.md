@@ -206,7 +206,7 @@ Each `setup-*` action is read by the syntax its own documentation gives:
 | `setup-ruby` | `3.3`, `jruby-9.4` | no | `head`, `ruby` |
 | `setup-php` | `8.4` | no | `latest`, `highest`, `lowest`, `nightly`, `master`, `pre-installed` |
 
-A range is npm's, as in a `package.json`, and gets a row when the whole of it sits inside one release cycle: `~20.1` is Node.js 20, and `3.13.0-alpha - 3.13` is Python 3.13. Any other — `>=3.9`, `3.11 - 3.14`, `18.x || 20.x` — is set aside without a word, because which version comes out of it is the action's answer on the day it runs. `setup-dotnet` accepts a range and does not say what it installs for one, so every range there is set aside too. Its `latest` may be the newest of one line, which `dotnet-channel` names, and then that line is read. A `ruby-version` of `.ruby-version`, `.tool-versions` or `mise.toml` leaves the version to that file, which is read on its own.
+A range is npm's, as in a `package.json`, and gets a row when the whole of it sits inside one release cycle: `~20.1` is Node.js 20, and `3.13.0-alpha - 3.13` is Python 3.13. Any other — `>=3.9`, `3.11 - 3.14`, `18.x || 20.x` — is set aside without a word, because which version comes out of it is the action's answer on the day it runs. `setup-dotnet` accepts a range and does not say what it installs for one, so every range there is set aside too. The runtimes in its `dotnet-runtime` are read as the versions in its `dotnet-version` are. Its `latest` may be the newest of one line, which `dotnet-channel` names, and then that line is read. A `ruby-version` of `.ruby-version`, `.tool-versions` or `mise.toml` leaves the version to that file, which is read on its own.
 
 ### Versions written once and read elsewhere
 
@@ -238,7 +238,7 @@ There is no such thing as a version of Java on its own. endoflife.date tracks ni
     java-version: '8'
 ```
 
-The value is a closed vocabulary the action defines, and the catalog already answers to most of it — `temurin` is Eclipse Temurin and `corretto` is Amazon Corretto by upstream's own aliases — so the word is handed on as it was written. Only `oracle` and `microsoft`, which the catalog has no alias for, are spelled its way instead. A distribution it knows nothing about is passed over like any other software it does not track, and a step naming none installs nothing this can date.
+The value is a closed vocabulary the action defines, and the catalog already answers to most of it — `temurin` is Eclipse Temurin and `corretto` is Amazon Corretto by upstream's own aliases — so the word is handed on as it was written. Only `oracle`, `microsoft` and `graalvm-community`, which the catalog has no alias for, are spelled its way instead, and so is `graalvm`, which is Oracle GraalVM to the action and GraalVM Community to the catalog. A distribution it knows nothing about is passed over like any other software it does not track, and a step naming none installs nothing this can date.
 
 ### Which Ruby
 
